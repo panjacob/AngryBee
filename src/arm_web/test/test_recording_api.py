@@ -32,6 +32,7 @@ def api(tmp_path):
     requests = []
     node = SimpleNamespace(
         recorder=recorder, config=lambda: {'simulation': True}, robot_name='test_arm',
+        _episode_gate=threading.Lock(),
         store=StateStore(), numbered_cameras=False,
         cameras={'camera': CameraFrames(), 'camera2': CameraFrames()},
         gamepad_settings=SimpleNamespace(snapshot=lambda: {}),

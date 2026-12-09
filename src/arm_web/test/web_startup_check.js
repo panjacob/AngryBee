@@ -99,6 +99,9 @@ const context = vm.createContext({
         state.recording.state = 'completed';
         return {ok: true, json: async () => ({ok: true, recording: state.recording})};
       }
+      if (url === '/api/episode/reset') {
+        return {ok: true, json: async () => ({ok: true, message: 'Cube reset to left.'})};
+      }
       return {ok: true, json: async () => ({ok: true})};
     }
     if (unavailable) throw new Error('fixture server unavailable');
@@ -141,7 +144,7 @@ async function main() {
   assert.equal(element('directButton').hidden, true);
   assert.equal(requests.length, 0);
   assert.equal(element('recordingToggle').disabled, true);
-  assert.equal(element('recordingStatus').textContent, '');
+  assert.match(element('recordingStatus').textContent, /Waiting for recorder status/);
   assert.match(markup, /img\.camera \{[^}]*height: var\(--preview-height\); width: auto;/);
   assert.doesNotMatch(markup, /img\.camera \{[^}]*width: 100%|object-fit: cover/);
   element('cam').naturalWidth = 640; element('cam').naturalHeight = 480;
@@ -279,7 +282,16 @@ async function main() {
   state.recording = {state: 'idle', ready: true, available_cameras: ['camera2']};
   await run('poll()');
   assert.equal(element('recordingToggle').disabled, true, 'task description is required');
+  assert.match(element('recordingStatus').textContent, /Enter a task description/);
   element('recordingTask').value = 'Reach the target';
+  state.recording = {state: 'idle', ready: false, joints_ready: false, available_cameras: ['camera2']};
+  await run('poll()');
+  assert.equal(element('recordingStatus').textContent, 'Waiting for fresh, complete joint positions.');
+  state.recording = {state: 'idle', ready: false, joints_ready: true, available_cameras: []};
+  await run('poll()');
+  assert.equal(element('recordingStatus').textContent, 'Waiting for a live camera.');
+  state.recording = {state: 'idle', ready: true, joints_ready: true, available_cameras: ['camera2']};
+  await run('poll()');
   run('renderRecording()');
   assert.equal(element('recordingToggle').disabled, false);
   const prior = requests.length;
@@ -291,9 +303,11 @@ async function main() {
   assert.equal(element('recordingToggle').textContent, 'Stop recording');
   assert.equal(element('recordingTop').hidden, false);
   assert.equal(element('recordingTask').disabled, true);
+  state.config.rubik_reset_available = true;
   run('recording = null');
   await run('poll()');
   assert.equal(element('recordingToggle').textContent, 'Stop recording', 'refresh recovers backend state');
+  assert.equal(element('episodeReset').disabled, true);
   run("togglePanel('cameras')");
   assert.equal(element('recordingTop').disabled, false);
   await run('toggleRecording()');
@@ -302,6 +316,12 @@ async function main() {
   run("togglePanel('cameras')");
   assert.match(element('recordingStatus').textContent, /Saved episode.*Recordings/);
   assert.equal(element('recordingTask').disabled, false);
+  assert.equal(element('episodeResetControls').hidden, false);
+  assert.equal(element('episodeReset').disabled, false);
+  element('episodeCubeStart').value = 'left';
+  await run('resetEpisode()');
+  assert.deepEqual(requests.pop(), {url: '/api/episode/reset', body: {position: 'left'}});
+  assert.equal(element('episodeResetStatus').textContent, 'Cube reset to left.');
   state.recording = {state: 'error', ready: false, error: 'camera2 stream became stale',
                      path: '/workspace/Recordings/test'};
   await run('poll()');

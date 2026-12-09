@@ -77,14 +77,158 @@ pose and the approach target follows it.
 
 Run `ros2 launch arm_start arm.launch.py simulator:=gazebo scene:=rubik`.
 Use `scene:=banana` to return to the original preset, which is also the default.
+In the Rubik scene, Camera 3 looks horizontally across the table from the cube side.
 
 The 40 mm cube is a dynamic rigid body with six coloured 3 × 3 faces. The
-82.5 × 82.5 mm teal platform is 100 mm tall. Both are represented in the MoveIt
-collision scene. Use the gripper-centre TCP for pickup and placement. The
-platform target in the panel is at X=460, Y=0, Z=122 mm, 2 mm above the
-nominal resting centre of the cube. Align the cube with the platform, lower
+82.5 × 82.5 mm teal platform is 100 mm tall. Viewed from the robot towards the
+table, the cube starts on the right at Y=-100 mm and the platform is on the left
+at Y=100 mm. Both are about 280 mm from the robot's vertical axis and are
+represented in the MoveIt collision scene. Use the gripper-centre TCP for pickup
+and placement. The platform target in the panel is at X=261.5, Y=100, Z=122 mm,
+2 mm above the nominal resting centre of the cube. Align the cube with the platform, lower
 it over the centre and release it. The panel shows **Placed on platform**
-once the released cube stays over the platform and at rest height.
+once the released cube rests at platform height with its centre above the
+platform for 0.3 seconds. The edges of the cube may overhang.
+
+### Set up demonstration starts
+
+Select one of three cube spawn locations when launching Gazebo:
+
+| `rubik_cube_start` | Cube Y in the default world |
+|---|---:|
+| `center` (default) | −100 mm |
+| `left` | −75 mm |
+| `right` | −125 mm |
+
+```bash
+ros2 launch arm_start arm.launch.py simulator:=gazebo scene:=rubik rubik_cube_start:=left
+```
+
+In the TCP card select `gripper_center` and open **Presets**. Use
+**Above Rubik’s cube**, **Start left of cube**, or **Start right of cube**.
+The side presets offset the current cube target by 30 mm in world Y,
+and all three align the gripper vertically. Preview and execute the plan,
+then open the jaws and start recording. Between trials, stop the recording
+and release the cube. In **Cameras**, choose **Cube start** and click
+**Reset episode**. Wait for the reset confirmation, then plan the next arm
+preset from the current arm position. Use each arm preset with each cube
+spawn location for a nine-episode set.
+
+### Replay a recorded Rubik demonstration
+
+Start a fresh Rubik scene with the same configuration as the recording and
+leave the arm and cube at their initial positions. From the repository root,
+source `install/setup.bash` in a ROS terminal and run:
+
+```bash
+python3 tools/replay_gazebo_episode.py Recordings/<episode> --execute
+```
+
+Omit `--execute` to print the replay stages without moving the arm. Set
+`--web-port` and `ROS_DOMAIN_ID` if you launched with values other than 8080
+and 42. The script replays measured joint positions in simulation time and calls
+the recorded successful gripper commands. It checks Gazebo's placement status
+after release and retreat.
+
+### Test a trained SmolVLA checkpoint in Gazebo
+
+Start the Rubik scene, reset the cube to **Center**, execute **Above Rubik’s cube**
+with `gripper_center`, and open the jaws to 62 mm. In a separate terminal at the
+repository root run:
+
+```bash
+source install/setup.bash
+ROS_DOMAIN_ID=42 /usr/bin/python3 tools/rollout_gazebo_smolvla.py --execute
+```
+
+This uses the last `rubik_v2` checkpoint. Pass a checkpoint directory as the
+positional argument to compare another run. The ROS process uses system Python
+and starts SmolVLA in `~/.venvs/ros2-vla` with CUDA when available. It reads all
+three panel cameras and joint feedback, executes up to eight predicted actions,
+and observes again. It filters joint targets, caps their rate at 20 degrees per
+second and uses the existing 4 N grip command. Gazebo reports successful
+placement. Press **STOP** or Ctrl+C to interrupt the trial. Omit `--execute` to
+predict one chunk from live observations without moving the arm.
+
+### Fine-tune and run Pi0.5 in Gazebo
+
+Use a regular terminal with network and CUDA access. From the repository root:
+
+```bash
+source "$HOME/.venvs/ros2-vla/bin/activate"
+uv pip install 'lerobot[pi,training]==0.7.0'
+bash tools/train_gazebo_pi05.sh
+```
+
+The script uses the public
+[PaliGemma tokenizer used by OpenPI](https://github.com/Physical-Intelligence/openpi/blob/main/src/openpi/models/tokenizer.py).
+It downloads the 14.5 GB base checkpoint from Hugging Face, loads its tensors
+one at a time onto the GPU, then fine-tunes the action expert for 1,000 steps
+on `rubik_pick_place_v2`. It saves a local checkpoint after the final step.
+Keep space for the base
+weights, the trained weights and the optimizer state.
+
+Start the Rubik scene and set up the arm as in the SmolVLA test above. Run
+the same rollout with the Pi0.5 checkpoint. Start with one prediction, then
+repeat with `--execute` for a full run in Gazebo.
+
+```bash
+source install/setup.bash
+ROS_DOMAIN_ID=42 /usr/bin/python3 tools/rollout_gazebo_smolvla.py \
+  Recordings/runs/rubik_pi05/checkpoints/last/pretrained_model
+```
+
+### Export and run a SmolVLA training check
+
+Activate the Python environment that already loads SmolVLA. Install the
+training extra for LeRobot 0.7.0 and export the successful episode locally.
+This example starts just before the final pickup approach.
+
+```bash
+source "$HOME/.venvs/ros2-vla/bin/activate"
+uv pip install 'lerobot[smolvla,training]==0.7.0'
+python tools/export_gazebo_lerobot.py \
+  Recordings/20261203T151527_597838Z_7a65ea2e --start-s 39.5 \
+  --root Recordings/datasets/rubik_pick_place_pilot
+```
+
+Add `--inspect` to check the selected samples without writing a dataset. The
+export uses the three recorded cameras, five measured joint angles and measured
+jaw opening. Training actions use the recorded Gazebo controller targets and
+confirmed gripper requests. This older recording approximates the arm targets
+with the next measured joint pose. Pass several recording directories as
+positional arguments to create a dataset with multiple episodes. Use
+`--inspect` on a new recording to verify that it has fresh Gazebo joint targets.
+
+```bash
+lerobot-train \
+  --policy.path=lerobot/smolvla_base --policy.device=cuda \
+  --policy.push_to_hub=false \
+  --dataset.repo_id=local/rubik_pick_place_pilot \
+  --dataset.root=Recordings/datasets/rubik_pick_place_pilot \
+  --dataset.video_backend=pyav --num_workers=0 \
+  --steps=50 --batch_size=1 --log_freq=10 \
+  --output_dir=Recordings/runs/rubik_smoke
+```
+
+The 50-step run checks dataset loading, training and writing a local checkpoint.
+Collect demonstrations at several cube positions before evaluating how reliably
+the policy completes the task.
+
+To compare a checkpoint's actions with the demonstration, run the preview in
+the LeRobot environment:
+
+```bash
+python tools/preview_smolvla.py \
+  --checkpoint Recordings/runs/rubik_smoke/checkpoints/last/pretrained_model \
+  --dataset Recordings/datasets/rubik_pick_place_pilot \
+  --times 17.9 70 107.7 110.6 \
+  --output Recordings/runs/rubik_smoke/preview.json
+```
+
+Times are relative to the exported episode. Each prediction starts from one
+recorded observation. The JSON contains the predicted commands and reference
+actions for the following two seconds.
 
 ## Arm stand
 

@@ -468,6 +468,46 @@ def test_position_plan_uses_collision_planner_and_verified_fk(viewer, name):
     assert viewer.previews[-1].trajectory
 
 
+def test_rubik_start_plan_uses_live_offset_and_points_gripper_down(viewer):
+    viewer.tcps.save('gripper_center', [0., 0., .072], [0., 0., 0.])
+    viewer._banana_state = lambda: {
+        'ready': True, 'target_mm': [261.5, -75., 140.],
+        'placement_target_mm': [261.5, 100., 122.],
+    }
+    result = viewer.plan_tcp({**goal(viewer), 'rubik_start': 'left'})
+    assert result[0], result
+    context = viewer._plan_record['tcp_context']
+    assert context['target_m'] == pytest.approx([.2615, -.045, .140])
+    assert context['rotation'][:, 2] == pytest.approx([0., 0., -1.])
+    viewer._banana_state = lambda: {'ready': False}
+    assert not viewer.plan_tcp({**goal(viewer), 'rubik_start': 'left'})[0]
+
+
+def test_reset_episode_rejects_recording_and_invalidates_old_plan(viewer):
+    viewer.require_scene_ready = True
+    viewer._episode_gate = threading.Lock()
+    viewer._gripper_pending = False
+    viewer._jog_until = 0.
+    viewer.recorder = SimpleNamespace(snapshot=lambda: {'state': 'recording'})
+    calls = []
+
+    def reset(name, timeout):
+        assert viewer._gripper_pending
+        assert viewer._episode_gate.locked()
+        calls.append(name)
+        return True, 'Cube reset.'
+
+    viewer.call = reset
+    assert not viewer.reset_episode('left')[0]
+    assert calls == []
+    viewer.recorder.snapshot = lambda: {'state': 'completed'}
+    viewer._plan_record = {'id': 'previous'}
+    assert viewer.reset_episode('left')[0]
+    assert calls == ['reset_cube_left']
+    assert viewer._plan_record is None
+    assert not viewer._gripper_pending and not viewer._episode_gate.locked()
+
+
 @pytest.mark.parametrize('code', [MoveItErrorCodes.GOAL_IN_COLLISION, MoveItErrorCodes.PLANNING_FAILED,
                                  MoveItErrorCodes.START_STATE_IN_COLLISION])
 def test_moveit_rejections_never_produce_executable_preview(viewer, code):

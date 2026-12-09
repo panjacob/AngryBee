@@ -8,6 +8,7 @@ import time
 import cv2
 import numpy as np
 import pytest
+from control_msgs.msg import JointTrajectoryControllerState
 from sensor_msgs.msg import CompressedImage, JointState
 from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
 
@@ -128,6 +129,36 @@ def test_single_camera_episode_and_unique_restart(recorder):
     wait_for(recorder, lambda s: s['frames'] >= 1)
     assert first['path'] != second['path']
     assert recorder.stop()['state'] == 'completed'
+
+
+def test_gazebo_joints_with_unmeasured_arm_effort(recorder):
+    msg = JointState(name=['joint1', 'joint2', 'gripper_left_joint'],
+                     position=[0.1, 0.2, 0.026], effort=[float('nan'), float('nan'), 4.0])
+    recorder.update_joints(msg)
+    assert recorder.snapshot()['ready']
+    path = Path(recorder.start('Lift cube', {})['path'])
+    wait_for(recorder, lambda s: s['frames'] >= 1)
+    assert recorder.stop()['state'] == 'completed'
+    assert rows(path, 'joints')[0]['effort'] == [None, None, 4.0]
+    assert rows(path, 'samples')[0]['joints']['positions_rad'] == list(msg.position)
+
+
+def test_gazebo_reference_is_sampled_separately_and_expires(recorder, monkeypatch):
+    recorder.topics['controller_reference'] = '/gazebo_arm_controller/controller_state'
+    reference = JointTrajectoryControllerState(joint_names=['joint1', 'joint2'])
+    reference.reference.positions = [.3, -.4]
+    reference.header.stamp.sec = 44
+    recorder.update_joint_reference(reference)
+    path = Path(recorder.start('Lift cube', {})['path'])
+    wait_for(recorder, lambda s: s['frames'] >= 1)
+    monkeypatch.setattr(recording, 'REFERENCE_STALE_S', 0.)
+    wait_for(recorder, lambda s: s['frames'] >= 2)
+    recorder.stop()
+    initial, *samples = rows(path, 'samples')
+    assert initial['controller_reference']['positions_rad'] == [.3, -.4]
+    assert initial['controller_reference']['source_stamp']['sec'] == 44
+    assert initial['joints']['positions_rad'] == [.25, -.25]
+    assert samples[-1]['controller_reference'] is None
 
 
 def test_start_requires_description_camera_and_complete_fresh_joints(recorder, monkeypatch):

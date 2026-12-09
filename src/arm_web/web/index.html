@@ -444,6 +444,8 @@
       <button type="button" id="tcpPresets" popovertarget="tcpPresetMenu" hidden>Presets <span aria-hidden="true">▾</span></button>
       <div id="tcpPresetMenu" popover onbeforetoggle="positionTcpPresetMenu(event)">
         <button type="button" id="demoPickup" onclick="useTcpPreset('pickup')" popovertarget="tcpPresetMenu" popovertargetaction="hide" hidden disabled>Above banana</button>
+        <button type="button" id="demoRubikLeft" onclick="useTcpPreset('left')" popovertarget="tcpPresetMenu" popovertargetaction="hide" hidden disabled>Start left of cube</button>
+        <button type="button" id="demoRubikRight" onclick="useTcpPreset('right')" popovertarget="tcpPresetMenu" popovertargetaction="hide" hidden disabled>Start right of cube</button>
         <button type="button" id="demoPlacement" onclick="useTcpPreset('platform')" popovertarget="tcpPresetMenu" popovertargetaction="hide" hidden disabled>Platform</button>
       </div>
     </div>
@@ -558,6 +560,17 @@
     </span>
   </div>
   <p id="recordingStatus" class="hint" role="status">Waiting for recording status.</p>
+  <div id="episodeResetControls" class="row actions" hidden>
+    <label>Cube start
+      <select id="episodeCubeStart">
+        <option value="center">Center</option>
+        <option value="left">Left</option>
+        <option value="right">Right</option>
+      </select>
+    </label>
+    <button id="episodeReset" type="button" onclick="resetEpisode()" disabled>Reset episode</button>
+  </div>
+  <p id="episodeResetStatus" class="hint" role="status" hidden></p>
   </div>
   <div class="resize-handle panel-grip" role="separator" aria-label="Cameras panel height" aria-orientation="horizontal"
     aria-controls="camerasPanel" data-resize="cameras" tabindex="0"></div>
@@ -903,12 +916,13 @@ let recording = null;
 let recordingPending = false;
 let recordingPollAfter = 0;
 let recordingNotice = '';
+let episodeResetPending = false;
 
 function renderRecording() {
   const active = ['starting', 'recording', 'stopping'].includes(recording?.state);
   if (active && recording.task) $('recordingTask').value = recording.task;
   $('recordingToggle').textContent = active ? 'Stop recording' : 'Record';
-  $('recordingToggle').disabled = !connected || recordingPending
+  $('recordingToggle').disabled = !connected || recordingPending || episodeResetPending
     || ['starting', 'stopping'].includes(recording?.state)
     || (!active && (!recording?.ready || !$('recordingTask').value.trim()));
   $('recordingTop').hidden = !active;
@@ -916,20 +930,56 @@ function renderRecording() {
   $('recordingTop').textContent = recording?.state === 'starting' ? 'Starting recording…'
     : recording?.state === 'stopping' ? 'Stopping recording…' : 'REC · Stop recording';
   $('recordingTask').disabled = active || recordingPending;
+  $('episodeResetControls').hidden = !config.rubik_reset_available;
+  const resetDisabled = !connected || !config.rubik_reset_available || active
+    || recordingPending || episodeResetPending || gripperPending || planPending
+    || executionPending || stopPending || !!tcpHold || !!jogTimer || config.jog_active;
+  $('episodeReset').disabled = $('episodeCubeStart').disabled = resetDisabled;
+  $('episodeResetStatus').hidden = !config.rubik_reset_available
+    || !$('episodeResetStatus').textContent;
   const status = $('recordingStatus');
   if (!connected) {
     status.textContent = 'Connection lost; backend recording status unknown. Reconnect to stop or inspect it.';
     status.className = 'hint warn';
     return;
   }
+  const missing = [];
+  if (!active && !recordingPending) {
+    if (!$('recordingTask').value.trim()) missing.push('Enter a task description.');
+    if (!recording) missing.push('Waiting for recorder status.');
+    else if (!recording.ready) {
+      if (!recording.available_cameras?.length) missing.push('Waiting for a live camera.');
+      if (!recording.joints_ready) missing.push('Waiting for fresh, complete joint positions.');
+    }
+  }
   const detail = recording?.path ? ` ${recording.path}` : '';
   status.textContent = recordingNotice || (active
     ? `${recording.state}: ${(recording.elapsed_s || 0).toFixed(1)} s; ${(recording.cameras || []).join(', ')}.${detail}`
     : recording?.state === 'error' ? `Incomplete episode: ${recording.error}.${detail}`
     : recording?.state === 'completed' ? `Saved episode.${detail}`
-    : recording?.ready ? 'Ready'
+    : recording?.ready && !missing.length ? 'Ready'
     : '');
+  if (missing.length) status.textContent = [status.textContent, ...missing].filter(Boolean).join(' ');
   status.className = 'hint ' + (recordingNotice || recording?.state === 'error' ? 'bad' : active ? 'warn' : 'muted');
+}
+
+async function resetEpisode() {
+  if ($('episodeReset').disabled) return;
+  const status = $('episodeResetStatus');
+  episodeResetPending = true;
+  status.textContent = 'Resetting the cube…';
+  status.className = 'hint muted';
+  invalidatePlan('Episode reset; preview again before executing.');
+  renderRecording();
+  try {
+    const result = await post('/api/episode/reset', {position: $('episodeCubeStart').value}, true);
+    status.textContent = result?.message || 'Episode reset request failed.';
+    status.className = result?.ok ? 'hint ok' : 'hint bad';
+    await poll();
+  } finally {
+    episodeResetPending = false;
+    renderRecording();
+  }
 }
 
 async function toggleRecording() {
@@ -1137,6 +1187,7 @@ let planKind = 'joints';
 let latestTcp = null;
 let latestTcpError = null;
 let latestTcpName = null;
+let rubikStartPreset = null;
 let tcpControlsPending = 0;
 let tcpAwaitingState = false;
 let tcpPollAfter = 0;
@@ -1236,6 +1287,7 @@ function tcpPresetTarget(preset) {
   if (config.reference_frame !== 'world') return null;
   if (preset === 'pickup') return config.demo_target_mm;
   if (preset === 'platform') return config.banana?.placement_target_mm;
+  if (config.selected_tcp === 'gripper_center') return config.rubik_start_targets_mm?.[preset];
   return null;
 }
 
@@ -1243,7 +1295,7 @@ function positionTcpPresetMenu(event) {
   if (event.newState !== 'open') return;
   const anchor = $('tcpPresets').getBoundingClientRect();
   const menu = event.currentTarget;
-  const opensAbove = window.innerHeight - anchor.bottom < 100;
+  const opensAbove = window.innerHeight - anchor.bottom < (menu.offsetHeight || 180);
   menu.style.left = `${Math.max(8, Math.min(anchor.left, window.innerWidth - 200))}px`;
   menu.style.top = opensAbove ? 'auto' : `${anchor.bottom + 5}px`;
   menu.style.bottom = opensAbove ? `${window.innerHeight - anchor.top + 5}px` : 'auto';
@@ -1253,9 +1305,16 @@ function useTcpPreset(preset) {
   const target = tcpPresetTarget(preset);
   if (!target || executionPending) return;
   fillTcpTargets(target);
+  const start = preset === 'pickup' ? 'center' : preset;
+  if (config.selected_tcp === 'gripper_center' && config.rubik_start_targets_mm?.[start]) {
+    rubikStartPreset = start;
+    $('tcpPlanHelp').textContent = 'The preview aligns the gripper vertically above the cube.';
+  }
 }
 
 function tcpTargetChanged() {
+  rubikStartPreset = null;
+  $('tcpPlanHelp').textContent = 'The planner can choose the orientation and may take a curved path.';
   invalidatePlan('TCP target changed; preview again before executing.');
 }
 
@@ -1283,6 +1342,9 @@ function readTcpTargets() {
       return null;
     }
     target[axis + '_mm'] = Number(input.value);
+  }
+  if (rubikStartPreset && config.selected_tcp === 'gripper_center') {
+    target.rubik_start = rubikStartPreset;
   }
   return target;
 }
@@ -1770,6 +1832,8 @@ async function selectTcp(name) {
 }
 
 function tcpDefinitionChanged() {
+  rubikStartPreset = null;
+  $('tcpPlanHelp').textContent = 'The planner can choose the orientation and may take a curved path.';
   if (planKind === 'tcp') invalidatePlan('TCP settings edited; preview again.');
 }
 
@@ -2045,6 +2109,8 @@ async function poll() {
     const pickup = tcpPresetTarget('pickup');
     $('tcpPresets').hidden = !pickup && !placement;
     $('demoPickup').hidden = $('demoPickup').disabled = !pickup;
+    $('demoRubikLeft').hidden = $('demoRubikLeft').disabled = !tcpPresetTarget('left');
+    $('demoRubikRight').hidden = $('demoRubikRight').disabled = !tcpPresetTarget('right');
     const pickupLabel = `Above ${label}`;
     if ($('demoPickup').textContent !== pickupLabel) $('demoPickup').textContent = pickupLabel;
     $('demoPlacement').hidden = $('demoPlacement').disabled = !placement;

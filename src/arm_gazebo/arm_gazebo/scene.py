@@ -15,6 +15,7 @@ BANANA_HULLS = tuple(sorted((BANANA_ASSETS / 'collision').glob('section_*.obj'))
 TEXTURED_BANANA_PROFILE = {'half_length': 0.075, 'bend': 0.035, 'radius': 0.018}
 BANANA_MODELS = ('banana', 'banana_crushed')
 CRUSHED_SCALE = (1.0, 0.64, 0.76)
+RUBIK_CUBE_START_Y = {'center': 0., 'left': .025, 'right': -.025}
 
 
 def textured_banana(scene):
@@ -50,13 +51,17 @@ def banana_contact_topic(model_name, index):
     return f'/model/{model_name}/contact/section_{index}'
 
 
-def load_scene(path):
+def load_scene(path, *, cube_start='center'):
     with open(path, encoding='utf-8') as stream:
         scene = yaml.safe_load(stream)
     for option in ('gripper_flat_guides', 'gripper_flat_pads'):
         if not isinstance(scene.get(option, False), bool):
             raise ValueError(f'{option} must be true or false')
     object_id = scene_object(scene)
+    if cube_start not in RUBIK_CUBE_START_Y:
+        raise ValueError(f'Unknown Rubik cube start position: {cube_start}')
+    if object_id != 'cube' and cube_start != 'center':
+        raise ValueError('rubik_cube_start is available only in the Rubik scene.')
     vectors = [('table', 'center'), ('table', 'size'), (object_id, 'position')]
     if object_id == 'cube':
         if 'banana' in scene:
@@ -89,6 +94,8 @@ def load_scene(path):
         _validate_banana(scene['banana'])
     else:
         cube = scene['cube']
+        if cube_start != 'center':
+            cube['position'][1] = float(cube['position'][1]) + RUBIK_CUBE_START_Y[cube_start]
         cube['dynamic'] = True
         hold = cube.setdefault('hold_force_n', 4.)
         if not isinstance(hold, (float, int)) or isinstance(hold, bool) or not 0 < hold <= 15:

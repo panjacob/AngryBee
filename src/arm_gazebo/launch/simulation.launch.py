@@ -23,7 +23,8 @@ from arm_gazebo.scene import (BANANA_MODELS, banana_contact_topic, load_scene, o
 def _start(context):
     share = Path(get_package_share_directory('arm_gazebo'))
     scene_path = LaunchConfiguration('scene_config').perform(context)
-    scene = load_scene(scene_path)
+    cube_start = LaunchConfiguration('rubik_cube_start', default='center').perform(context)
+    scene = load_scene(scene_path, cube_start=cube_start)
     temporary = Path(tempfile.mkdtemp(prefix='arm-gazebo-'))
     camera = IfCondition(LaunchConfiguration('camera')).evaluate(context)
     cameras = scene['cameras'] if camera else []
@@ -84,7 +85,8 @@ def _start(context):
         return [Node(
             package='arm_gazebo', executable='scene_manager', name='arm_gazebo',
             remappings=[('robot_description', description_topic)],
-            parameters=[{'scene_config': scene_path, 'use_sim_time': True}], output='screen')]
+            parameters=[{'scene_config': scene_path, 'rubik_cube_start': cube_start,
+                         'use_sim_time': True}], output='screen')]
 
     image_bridge = []
     if cameras:
@@ -100,6 +102,8 @@ def _start(context):
         if object_id == 'banana':
             arguments.extend(['/world/tabletop/create@ros_gz_interfaces/srv/SpawnEntity',
                               '/world/tabletop/remove@ros_gz_interfaces/srv/DeleteEntity'])
+        else:
+            arguments.append('/world/tabletop/set_pose@ros_gz_interfaces/srv/SetEntityPose')
         for name in models:
             arguments.append(f'/model/{name}/pose@geometry_msgs/msg/Pose[gz.msgs.Pose')
             arguments.extend(
@@ -133,6 +137,8 @@ def generate_launch_description():
         DeclareLaunchArgument('gazebo_gui', default_value='true', choices=['true', 'false']),
         DeclareLaunchArgument('camera', default_value='true'),
         DeclareLaunchArgument('scene_config', default_value=str(share / 'config/scene.yaml')),
+        DeclareLaunchArgument('rubik_cube_start', default_value='center',
+                              choices=['center', 'left', 'right']),
         DeclareLaunchArgument('robot_description', default_value='',
                               description='URDF to spawn; empty reads the robot_description topic'),
         DeclareLaunchArgument('robot_description_topic', default_value='robot_description',

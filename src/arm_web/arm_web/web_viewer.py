@@ -53,6 +53,7 @@ import rclpy
 from action_msgs.msg import GoalStatus
 from ament_index_python.packages import get_package_share_directory
 from control_msgs.action import FollowJointTrajectory, GripperCommand
+from control_msgs.msg import JointTrajectoryControllerState
 from geometry_msgs.msg import TransformStamped
 from moveit_msgs.action import ExecuteTrajectory, MoveGroup
 from moveit_msgs.srv import GetPositionFK
@@ -115,6 +116,16 @@ PLAN_TTL = 120.0
 CAMERA_STALE_S = 2.0
 MAX_BOARD_CONFIG_CHARS = 32768
 GRIPPER_JOINTS = ('gripper_left_joint', 'gripper_right_joint')
+
+
+def rubik_start_targets(cube):
+    if not cube or not cube.get('ready') or not cube.get('placement_target_mm'):
+        return {}
+    target = cube.get('target_mm')
+    if not target:
+        return {}
+    x, y, z = target
+    return {'center': [x, y, z], 'left': [x, y+30., z], 'right': [x, y-30., z]}
 
 
 class CameraFrames:
@@ -286,6 +297,7 @@ class WebViewer(Node):
         self._plan_status = {'state': 'none', 'message': 'No plan yet.'}
         self._execution_goal_handle = None
         self._execution_pending = False
+        self._episode_gate = threading.Lock()
         self._plan_client = ActionClient(self, MoveGroup, 'move_action')
         self._fk_client = self.create_client(GetPositionFK, 'compute_fk')
         self._execute_client = ActionClient(
@@ -312,12 +324,19 @@ class WebViewer(Node):
                 f'{name}_topic', f'{name}/image_raw/compressed').value
                       for name in ('camera', 'camera2')}
         self.cameras = {name: CameraFrames() for name in topics}
+        recording_topics = {**topics, 'joints': 'joint_states',
+                            'actions': ['jog', 'joint_command', 'joint_trajectory']}
+        if self.require_scene_ready:
+            recording_topics['controller_reference'] = '/gazebo_arm_controller/controller_state'
         self.recorder = EpisodeRecorder(
             self.declare_parameter('recordings_dir', os.path.abspath('Recordings')).value,
-            self.joint_limits, {**topics, 'joints': 'joint_states',
-                                'actions': ['jog', 'joint_command', 'joint_trajectory']},
+            self.joint_limits, recording_topics,
             self.get_logger().error)
         self.create_subscription(JointState, 'joint_states', self._record_joints, 10)
+        if self.require_scene_ready:
+            self.create_subscription(JointTrajectoryControllerState,
+                                     recording_topics['controller_reference'],
+                                     self.recorder.update_joint_reference, qos_profile_sensor_data)
         for name, topic in topics.items():
             self.create_subscription(
                 CompressedImage, topic,
@@ -353,6 +372,10 @@ class WebViewer(Node):
             'stop': self.create_client(Trigger, f'{bridge_ns}/stop'),
             'unlock': self.create_client(Trigger, f'{bridge_ns}/unlock'),
         }
+        if self.require_scene_ready:
+            for position in ('center', 'left', 'right'):
+                name = f'reset_cube_{position}'
+                self._trigger_clients[name] = self.create_client(Trigger, f'{bridge_ns}/{name}')
         self._motors_client = self.create_client(SetBool, f'{bridge_ns}/motors')
         self.board_config_path = os.path.expanduser(
             str(self.declare_parameter('board_config_path', '').value or ''))
@@ -415,6 +438,7 @@ class WebViewer(Node):
         tcp_config = self.tcps.snapshot()
         home_joints = self.active_home_joints()
         banana = self._banana_state()
+        reset = getattr(self, '_trigger_clients', {}).get('reset_cube_center')
         return {
             'home_joints': home_joints,
             'set_zero_available': self.set_zero_available,
@@ -433,6 +457,8 @@ class WebViewer(Node):
             'scene_ready': self.scene_ready,
             'gripper': self._gripper_state(),
             'banana': banana,
+            'rubik_start_targets_mm': rubik_start_targets(banana),
+            'rubik_reset_available': reset is not None and reset.service_is_ready(),
             'demo_target_mm': (banana['target_mm'] if banana is not None else
                                self.demo_target_mm if self.require_scene_ready else None),
             'velocity_scaling': self.velocity_scaling,
@@ -717,6 +743,30 @@ class WebViewer(Node):
             with self._plan_state_lock:
                 self._gripper_pending = False
 
+    def reset_episode(self, position):
+        if not self.require_scene_ready or position not in ('center', 'left', 'right'):
+            return False, 'Choose a Rubik cube start position in Gazebo.'
+        if not self._episode_gate.acquire(blocking=False):
+            return False, 'An episode reset or recording start is already in progress.'
+        try:
+            with self._plan_state_lock:
+                if self.recorder.snapshot()['state'] in ('starting', 'recording', 'stopping'):
+                    return False, 'Stop recording before resetting the episode.'
+                if (self._gripper_pending or self._execution_pending
+                        or getattr(self, '_stop_pending', False)
+                        or self._plan_status['state'] in ('planning', 'executing')
+                        or time.monotonic() < self._jog_until):
+                    return False, 'Wait for arm and gripper motion to finish.'
+                self._invalidate_plan_locked()
+                self._gripper_pending = True
+            try:
+                return self.call(f'reset_cube_{position}', timeout=10.0)
+            finally:
+                with self._plan_state_lock:
+                    self._gripper_pending = False
+        finally:
+            self._episode_gate.release()
+
     def grip_force(self, force_n):
         if (isinstance(force_n, bool) or not isinstance(force_n, (int, float))
                 or not 0 < force_n <= 15):
@@ -855,6 +905,17 @@ class WebViewer(Node):
                 rotation_tolerance = math.radians(abs(step) / 2)
         else:
             tcp, xyz = validate_tcp_goal(values, self.tcps.snapshot())
+            preset = values.get('rubik_start')
+            if preset is not None:
+                targets = rubik_start_targets(self._banana_state())
+                if (self.reference_frame != 'world' or tcp['name'] != 'gripper_center'
+                        or not isinstance(preset, str) or preset not in targets):
+                    raise ValueError('Rubik start presets require a fresh cube pose and the gripper_center TCP.')
+                xyz = [value / 1000 for value in targets[preset]]
+                tool_rotation = quaternion_matrix(*quaternion_from_rpy_degrees(tcp['rpy_deg']))
+                down = quaternion_matrix(*quaternion_from_rpy_degrees([180., 0., -90.]))
+                target_rotation = reference_rotation @ down
+                rotation_tolerance = math.radians(1.)
             root_target = reference_rotation @ xyz + translation
         context = {'tcp': tcp, 'target_m': xyz, 'reference_frame': self.reference_frame,
                    'target_root_m': root_target, 'position_tolerance': tolerance}
@@ -1421,10 +1482,17 @@ def make_handler(node, page_path):
         def _dispatch(self, body):
             path = self.path
             if path == '/api/recording/start':
-                status = node.recorder.start(body.get('task'), {
-                    **node.config(), 'robot_name': node.robot_name,
-                    'initial_status': node.store.snapshot()['status']})
+                if not node._episode_gate.acquire(blocking=False):
+                    return False, 'Wait for the episode reset or recording start to finish.'
+                try:
+                    status = node.recorder.start(body.get('task'), {
+                        **node.config(), 'robot_name': node.robot_name,
+                        'initial_status': node.store.snapshot()['status']})
+                finally:
+                    node._episode_gate.release()
                 return True, 'Recording started.', {'recording': status}
+            if path == '/api/episode/reset':
+                return node.reset_episode(body.get('position'))
             if path == '/api/recording/stop':
                 status = node.recorder.stop()
                 ok = status['state'] == 'completed'

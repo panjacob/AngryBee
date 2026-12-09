@@ -16,6 +16,7 @@ import numpy as np
 
 FPS = 15.0
 STALE_S = 2.0
+REFERENCE_STALE_S = .3
 
 
 def message_stamp(msg):
@@ -49,6 +50,7 @@ class EpisodeRecorder:
         self._lifecycle = threading.Lock()
         self._frames = {}
         self._joints = None
+        self._joint_reference = None
         self._sequence = 0
         self._events = deque()
         self._thread = None
@@ -72,11 +74,14 @@ class EpisodeRecorder:
 
     def update_joints(self, msg):
         data = joint_data(msg)
+        # A joint without an effort interface can share a JointState with measured jaws.
+        data['effort'] = [None if math.isnan(v) else v for v in data['effort']]
         names, positions = data['names'], data['positions_rad']
         valid = (len(names) == len(positions) and len(set(names)) == len(names)
                  and self.joint_names.issubset(names) and bool(positions)
                  and all(math.isfinite(v) for v in positions)
-                 and all(math.isfinite(v) for v in data['velocities_rad_s'] + data['effort'])
+                 and all(math.isfinite(v) for v in data['velocities_rad_s'])
+                 and all(v is None or math.isfinite(v) for v in data['effort'])
                  and len(data['velocities_rad_s']) in (0, len(names))
                  and len(data['effort']) in (0, len(names)))
         with self._cond:
@@ -90,6 +95,17 @@ class EpisodeRecorder:
         with self._cond:
             self._enqueue_locked('actions', {
                 'kind': kind, 'received_monotonic_ns': time.monotonic_ns(), **data})
+
+    def update_joint_reference(self, msg):
+        names, positions = list(msg.joint_names), list(msg.reference.positions)
+        valid = (len(names) == len(positions) and set(names) == self.joint_names
+                 and len(set(names)) == len(names)
+                 and all(math.isfinite(value) for value in positions))
+        with self._cond:
+            self._joint_reference = {
+                'source_stamp': message_stamp(msg), 'names': names, 'positions_rad': positions,
+                'received_monotonic_ns': time.monotonic_ns(),
+            } if valid else None
 
     def _enqueue_locked(self, stream, data):
         if self._state != 'recording':
@@ -108,14 +124,15 @@ class EpisodeRecorder:
     def snapshot(self):
         with self._cond:
             now = time.monotonic_ns()
-            ready = self._joints is not None and (
+            joints_ready = self._joints is not None and (
                 now - self._joints['received_monotonic_ns']) / 1e9 < STALE_S
             available = [name for name, frame in self._frames.items()
                          if (now - frame['received_monotonic_ns']) / 1e9 < STALE_S]
             return {'state': self._state, 'task': self._task,
                     'path': str(self._path) if self._path else None,
                     'error': self._error, 'cameras': list(self._selected),
-                    'available_cameras': available, 'ready': ready and bool(available),
+                    'available_cameras': available, 'joints_ready': joints_ready,
+                    'ready': joints_ready and bool(available),
                     'frames': self._count, 'fps': FPS,
                     'elapsed_s': 0.0 if self._start is None else (
                         (self._end or now) - self._start) / 1e9}
@@ -251,6 +268,7 @@ class EpisodeRecorder:
                     running = self._state == 'recording'
                     sources = {name: dict(self._frames[name]) for name in self._selected}
                     joints = self._joints
+                    reference = self._joint_reference
                 for stream, data in events:
                     self._write_event(outputs[stream], data)
                     counts[stream] += 1
@@ -271,6 +289,11 @@ class EpisodeRecorder:
                           'joints': joints,
                           'joint_age_s': (received - joints['received_monotonic_ns']) / 1e9,
                           'cameras': {}}
+                if 'controller_reference' in self.topics:
+                    fresh_reference = (reference is not None
+                                       and (received-reference['received_monotonic_ns']) / 1e9
+                                       < REFERENCE_STALE_S)
+                    sample['controller_reference'] = reference if fresh_reference else None
                 for name, source in sources.items():
                     age = (received - source['received_monotonic_ns']) / 1e9
                     if age >= STALE_S:

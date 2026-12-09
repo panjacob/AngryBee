@@ -66,6 +66,20 @@ def test_fruit_clearance_depends_on_its_lowest_collision():
     assert banana.attached
 
 
+def test_cube_must_settle_before_placement_is_confirmed():
+    cube = object.__new__(GraspObject)
+    cube._platform_settle = None
+    cube.pose = Pose()
+    cube.pose.orientation.w = 1.
+    assert not cube._placement_settled(1., supported=True)
+    cube.pose.position.x += .002
+    assert not cube._placement_settled(1.29, supported=True)
+    assert not cube._placement_settled(1.4, supported=True)
+    assert cube._placement_settled(1.6, supported=True)
+    assert not cube._placement_settled(1.7, supported=False)
+    assert not cube._placement_settled(1.8, supported=True)
+
+
 def test_jaws_seek_gently_and_hold_force_on_contact():
     assert -.65 <= jaw_effort(.02, 0, .02, 12, False, None) < 0
     assert jaw_effort(.02, -.015, .02, 4, False, None) > 0
@@ -143,6 +157,7 @@ def test_effort_filter_cannot_carry_a_closing_command_into_the_stop():
 
 def test_closing_completes_on_two_pad_contact_and_respects_requested_minimum():
     gripper = object.__new__(Gripper)
+    gripper.object_name = 'banana'
     gripper._now = lambda: 2.
     gripper._stamp = 2.
     gripper.force = None
@@ -180,6 +195,7 @@ def test_closing_completes_on_two_pad_contact_and_respects_requested_minimum():
 @pytest.mark.parametrize('outcome', ['contact', 'timeout', 'cancel'])
 def test_grip_force_waits_for_load_and_releases_on_failure(outcome):
     gripper = object.__new__(Gripper)
+    gripper.object_name = 'cube'
     gripper.positions = (.02, .02)
     gripper.velocities = (0., 0.)
     gripper.targets = gripper.positions
@@ -206,6 +222,21 @@ def test_grip_force_waits_for_load_and_releases_on_failure(outcome):
             gripper._tick()
         assert gripper.efforts == (-4., -4.)
         gripper.confirm_grip(3.7)
+        # A recorded cube lift hit the jaw speed limit for a single feedback sample.
+        gripper.velocities = (-.025, -.025)
+        gripper._tick()
+        assert gripper.efforts == (0., 0.)
+        gripper.velocities = (0., 0.)
+        gripper._tick()
+        assert gripper.efforts == (-4., -4.)
+        # A constant 40 mm opening can still drift sideways across both jaws.
+        gripper.positions = (.019, .021)
+        gripper._tick()
+        assert gripper.efforts == pytest.approx((-3.6, -4.))
+        gripper.positions = (.027, .013)
+        gripper._tick()
+        assert gripper.efforts == pytest.approx((-4., -3.))
+        gripper.positions = (.02, .02)
         gripper.contact[0] = (False, None)
         gripper._now = lambda: 1.05
         gripper._tick()
@@ -214,6 +245,10 @@ def test_grip_force_waits_for_load_and_releases_on_failure(outcome):
         gripper._tick()
         assert -.65 <= gripper.efforts[0] < 0
         assert -.65 <= gripper.efforts[1] <= 0
+        gripper.positions = (.018, .022)
+        gripper.contact = [(True, 4.), (True, 4.)]
+        gripper._tick()
+        assert gripper.efforts == pytest.approx((-.4, -.4))
     elif outcome == 'timeout':
         gripper._stamp = gripper._force_deadline
         gripper._now = lambda: gripper._force_deadline

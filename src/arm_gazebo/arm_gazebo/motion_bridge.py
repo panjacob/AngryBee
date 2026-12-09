@@ -69,7 +69,8 @@ class MotionBridge:
             if self._tcp_mode:
                 self._stop_tcp()
             return
-        if self.jog is None or self.reserved or (self.jog.active and not self._tcp_mode):
+        if (self.jog is None or self.reserved or getattr(self.node, 'resetting_cube', False)
+                or (self.jog.active and not self._tcp_mode)):
             return
         if self._tcp_mode and self.jog.blocked:
             self.jog.command_stamp = time.monotonic()
@@ -80,7 +81,7 @@ class MotionBridge:
     def _set_jog(self, message):
         if self.jog is None:
             return
-        if self.reserved:
+        if self.reserved or getattr(self.node, 'resetting_cube', False):
             # Held jog inputs must be released before they can resume after a plan.
             self.jog.blocked = any(message.velocity)
             return
@@ -212,7 +213,8 @@ class MotionBridge:
 
     def _goal(self, _request):
         now = time.monotonic()
-        if (self.reserved or self.jog is None or not self.jog.fresh(now) or
+        if (self.reserved or getattr(self.node, 'resetting_cube', False)
+                or self.jog is None or not self.jog.fresh(now) or
                 self.jog.busy(now) or not self.client.server_is_ready()):
             self._report('Plan refused: release Jog and wait for the controller to stop')
             return GoalResponse.REJECT

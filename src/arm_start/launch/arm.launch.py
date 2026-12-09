@@ -127,7 +127,8 @@ def _launch(context):
         presets = {'banana': 'scene.yaml', 'rubik': 'scene_rubik.yaml'}
         scene_path = (LaunchConfiguration('scene_config').perform(context) or
                       os.path.join(gazebo_share, 'config', presets[preset]))
-        scene = load_scene(scene_path)
+        cube_start = LaunchConfiguration('rubik_cube_start', default='center').perform(context)
+        scene = load_scene(scene_path, cube_start=cube_start)
         target = approach_target(scene)
         cameras = scene['cameras'] if cameras_enabled else []
         camera_count = len(cameras)
@@ -154,6 +155,7 @@ def _launch(context):
             PythonLaunchDescriptionSource(os.path.join(
                 gazebo_share, 'launch', 'simulation.launch.py')),
             launch_arguments={'scene_config': scene_path,
+                              'rubik_cube_start': cube_start,
                               'robot_description': description,
                               'robot_description_topic': description_topic,
                               'camera': LaunchConfiguration('camera'),
@@ -380,6 +382,9 @@ def generate_launch_description():
                               description='Gazebo scene YAML overriding the named preset'),
         DeclareLaunchArgument('scene', default_value='banana', choices=['banana', 'rubik'],
                               description='Gazebo tabletop scene preset'),
+        DeclareLaunchArgument('rubik_cube_start', default_value='center',
+                              choices=['center', 'left', 'right'],
+                              description='Rubik cube spawn position relative to its default'),
         DeclareLaunchArgument('rviz', default_value='true'),
         DeclareLaunchArgument('model', default_value='arm_concept.urdf.xacro',
                               description='Xacro model from arm_description/urdf'),

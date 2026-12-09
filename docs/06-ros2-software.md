@@ -279,9 +279,16 @@ connections. It needs `python3-opencv` (declared in `arm_web/package.xml`).
 |---|---|
 | `camera.avi`, `camera2.avi` | Participating cameras only; MJPEG, 15 FPS, each camera's native resolution |
 | `samples.jsonl` | One synchronized observation row per video frame, with `frame_index`, `time_s`, receipt time, latest complete `joints`, joint age and per-camera source stamp, receipt time, sequence, age and `repeated` flag |
-| `joints.jsonl` | Initial joint sample plus all received valid joint samples during the episode: `names`, `positions_rad`, optional `velocities_rad_s`/`effort`, source stamp and host receipt time |
+| `joints.jsonl` | Initial joint sample and subsequent valid samples with names, positions, optional velocities and efforts, and timestamps. A missing effort measurement in a mixed joint stream is saved as JSON `null` at that joint's index. |
 | `actions.jsonl` | Timestamped observed commands, web request/result pairs, web execution trajectories/acceptance and controller status events |
 | `metadata.json` | Schema version, task, UTC boundaries, monotonic origin, topics, native sizes, FPS, initial robot/configuration snapshot, units, clock/action semantics, counts, completion status and error |
+
+Gazebo recordings include a `controller_reference` field in each observation
+from `/gazebo_arm_controller/controller_state`. It stores the five reference
+positions in radians and their timestamps. The field is `null` if the reference
+is missing or more than 0.3 seconds old. The LeRobot exporter uses these
+reference positions as joint targets. Earlier recordings use the next measured
+position as an approximation.
 
 All JSONL rows have host `received_monotonic_ns` and `time_s` relative to
 `metadata.start_monotonic_ns`. The initial joint sample may predate recording

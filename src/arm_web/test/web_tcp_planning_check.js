@@ -174,6 +174,21 @@ async function main() {
   run(`config.scene_ready = true; updatePlanButtons()`);
   assert.equal(element('tcpPlanButton').disabled, false);
   assert.equal(element('testTcpJog').disabled, false);
+  run(`config.selected_tcp = latestTcpName = 'gripper_center';
+    config.demo_target_mm = [261.5, -75, 140];
+    config.rubik_start_targets_mm = {center: [261.5, -75, 140], left: [261.5, -45, 140],
+      right: [261.5, -105, 140]}; useTcpPreset('left')`);
+  assert.equal(element('tcpTargetY').value, '-45.00');
+  assert.equal(run('readTcpTargets().rubik_start'), 'left');
+  run(`useTcpPreset('pickup')`);
+  assert.equal(element('tcpTargetY').value, '-75.00');
+  assert.equal(run('readTcpTargets().rubik_start'), 'center');
+  run(`useTcpPreset('right')`);
+  assert.equal(element('tcpTargetY').value, '-105.00');
+  assert.equal(run('readTcpTargets().rubik_start'), 'right');
+  run('tcpTargetChanged()');
+  assert.equal(run('readTcpTargets().rubik_start'), undefined);
+  run(`config.selected_tcp = latestTcpName = 'gripper';`);
   // Gazebo enables Jog independently of direct target moves and gamepad control.
   run(`config.jog_available = true; config.jog_active = false;
     latestJointsAge = 0; latestJointsReceived = Date.now(); updatePlanButtons()`);

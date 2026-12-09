@@ -3,10 +3,9 @@
 from copy import deepcopy
 import json
 import math
-from itertools import product
 import xml.etree.ElementTree as ET
 
-from geometry_msgs.msg import Point, Pose, Quaternion, TransformStamped
+from geometry_msgs.msg import Point, Pose, TransformStamped
 from moveit_msgs.msg import AttachedCollisionObject, CollisionObject
 from rclpy.qos import qos_profile_sensor_data
 from rclpy.time import Time
@@ -91,16 +90,12 @@ def grasp_collision_object(scene, pose, frame='world', *, crushed=False):
 
 
 def cube_on_platform(scene, pose):
-    half = scene['cube']['edge'] / 2
-    transform = _pose_transform(pose)
-    corners = [do_transform_pose(Pose(position=Point(x=x, y=y, z=z),
-                                      orientation=Quaternion(w=1.)), transform).position
-               for x, y, z in product((-half, half), repeat=3)]
+    # The cube's centre of mass is at its geometric centre. Its bottom may overhang.
+    bottom, _ = vertical_bounds(pose, object_local_shapes(scene))
     cx, cy, _ = scene['platform']['center']
     width, depth, _ = scene['platform']['size']
-    bottom = min(point.z for point in corners)
     return (abs(bottom - platform_top(scene)) <= .0015
-            and all(abs(point.x-cx) <= width/2 and abs(point.y-cy) <= depth/2 for point in corners))
+            and abs(pose.position.x-cx) < width/2 and abs(pose.position.y-cy) < depth/2)
 
 
 def _pose_transform(pose):
@@ -132,7 +127,7 @@ class GraspObject:
         self._spawn_pose = None
         self._retry_at = 0.
         self._error = ''
-        self._on_platform_since = None
+        self._platform_settle = None
         self._table_top = scene['table']['center'][2] + scene['table']['size'][2] / 2
         self.tf = Buffer()
         self._listener = TransformListener(self.tf, node)
@@ -165,6 +160,29 @@ class GraspObject:
     def _contact(self, name, index, msg):
         if name == self.name:
             self.contacts[index] = (self._now(), msg)
+
+    def clear_grasp_state(self):
+        self.contacts.clear()
+        self._last_bilateral = -math.inf
+        self._grip_since = self._outcome = self._platform_settle = None
+        self._was_holding = False
+        self._gripped_relative_pose = None
+
+    def _placement_settled(self, now, supported):
+        if not supported:
+            self._platform_settle = None
+            return False
+        p, q = self.pose.position, self.pose.orientation
+        position = (p.x, p.y, p.z)
+        rotation = (q.x, q.y, q.z, q.w)
+        if self._platform_settle is not None:
+            start, initial_position, initial_rotation = self._platform_settle
+            angle_cos_half = abs(sum(a*b for a, b in zip(rotation, initial_rotation)))
+            if (now >= start and math.dist(position, initial_position) <= .001
+                    and angle_cos_half >= math.cos(math.radians(1.))):
+                return now-start >= .3
+        self._platform_settle = (now, position, rotation)
+        return False
 
     def _tick(self):
         now = self._now()
@@ -212,11 +230,7 @@ class GraspObject:
             target = [1000 * value for value in (x, y, z)]
             on_platform = (fresh and not any(touching for touching, _ in loads)
                            and cube_on_platform(self.scene, self.pose))
-            if not on_platform:
-                self._on_platform_since = None
-            elif self._on_platform_since is None or now < self._on_platform_since:
-                self._on_platform_since = now
-            placed = self._on_platform_since is not None and now - self._on_platform_since >= .3
+            placed = self._placement_settled(now, on_platform)
             placement = {'label': 'Rubik’s cube', 'placement_target_mm': target, 'placed': placed}
         if state in ('crushing', 'crushed'):
             self._outcome = 'crushed' if state == 'crushed' else self._outcome

@@ -29,6 +29,8 @@ SEEK_SPEED_GAIN = 6.0
 SINGLE_PAD_FORCE = .25
 FORCE_CONTACT_GRACE = .08
 FORCE_ACQUIRE_TIMEOUT = 7.0
+CUBE_CENTER_GAIN = 400.0  # N/m of lateral drift between the jaws
+CUBE_CENTER_MAX_FRACTION = .25
 
 
 def position_target(position):
@@ -130,6 +132,7 @@ class Gripper:
 
     def _accept(self, valid):
         if (not valid or self.positions is None or self._reserved
+                or getattr(self.node, 'resetting_cube', False)
                 or not 0 <= self._now() - self._stamp < .3):
             return GoalResponse.REJECT
         self._reserved = True
@@ -156,6 +159,8 @@ class Gripper:
                     goal.abort()
                 return GripperCommand.Result()
             self.force = goal.request.command.max_effort
+            self._hold_force_limit = 0.
+            self._hold_center = None
             self._force_minimums = (MIN_POSITION, MIN_POSITION)
             self._last_two_pad_contact = -math.inf
             self._force_deadline = self._now() + FORCE_ACQUIRE_TIMEOUT
@@ -250,6 +255,9 @@ class Gripper:
         if now - self._contact_since < CONTACT_SETTLE:
             return False
         self.force = self.hold_force
+        self._hold_force_limit = 0.
+        self._hold_center = None
+        self._last_two_pad_contact = -math.inf
         self._force_minimums = self._to
         self._wait.set_result('gripped')
         return True
@@ -299,7 +307,14 @@ class Gripper:
             if bilateral:
                 self._last_two_pad_contact = now
             gripping = 0 <= now - self._last_two_pad_contact < FORCE_CONTACT_GRACE
-            if not gripping:
+            if gripping:
+                # Ramp from first contact. A speed cutout still takes effect immediately,
+                # but it must not restart force acquisition on an established grasp.
+                self._hold_force_limit = min(self.force, self._hold_force_limit
+                                             + GRIP_FORCE_RISE * CONTROL_PERIOD)
+            else:
+                self._hold_force_limit = 0.
+                self._hold_center = None
                 forces = tuple(min(self.force, SEEK_FORCE) if touching else self.force
                                for touching in contacts)
         efforts = [jaw_effort(p, v, t, force, gripping or touching, measured, minimum, previous)
@@ -316,6 +331,19 @@ class Gripper:
             if self._closing and any(contacts):
                 efforts = [max(-(SINGLE_PAD_FORCE if touching else SEEK_FORCE), effort)
                            for effort, touching in zip(efforts, contacts)]
+        elif gripping:
+            efforts = [max(effort, -self._hold_force_limit) for effort in efforts]
+            if self.object_name == 'cube':
+                # Equal closing forces regulate the gap but let both jaws drift together.
+                # Reduce the push on the side that moved inwards to restore the centre.
+                center = (self.positions[0] - self.positions[1]) / 2
+                if self._hold_center is None:
+                    self._hold_center = center
+                drift = center - self._hold_center
+                jaw = 0 if drift < 0 else 1
+                reduction = min(CUBE_CENTER_GAIN * abs(drift),
+                                CUBE_CENTER_MAX_FRACTION * self._hold_force_limit)
+                efforts[jaw] = min(0., efforts[jaw] + reduction)
         else:
             efforts = [max(effort, min(previous, 0.) - GRIP_FORCE_RISE * CONTROL_PERIOD)
                        for effort, previous in zip(efforts, self.efforts)]

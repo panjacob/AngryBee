@@ -29,21 +29,25 @@ def test_rubik_preset_has_a_dynamic_cube_and_shared_platform_geometry(tmp_path):
     assert len(cube.findall('link/collision')) == 1
     assert cube.findtext('link/sensor/topic') == '/model/cube/contact/section_0'
     assert cube.findtext('link/sensor/contact/topic') == '/model/cube/contact/section_0'
+    cube_x, cube_y, _ = map(float, cube.findtext('pose').split()[:3])
     platform = world.find("model[@name='platform']/link/collision")
     size = list(map(float, platform.findtext('geometry/box/size').split()))
     x, y, centre_z = map(float, platform.findtext('pose').split()[:3])
     assert size == [.0825, .0825, .100]
-    assert [x, y] == scene['table']['center'][:2]
+    assert x == cube_x and y > 0 > cube_y
+    assert math.hypot(cube_x, cube_y) == pytest.approx(.28, abs=.0001)
     assert centre_z - size[2] / 2 == pytest.approx(0.)
     planned = next(obj for obj in planning_scene(scene).world.collision_objects
                    if obj.id == 'platform')
     assert list(planned.primitives[0].dimensions) == size
+    planned_position = planned.primitive_poses[0].position
+    assert [planned_position.x, planned_position.y, planned_position.z] == [x, y, centre_z]
     cube_collision = grasp_collision_object(scene, Pose(orientation=Quaternion(w=1.)))
     assert cube_collision.id == 'cube'
     assert list(cube_collision.primitives[0].dimensions) == [.04] * 3
 
 
-def test_rubik_placement_checks_height_and_whole_footprint():
+def test_rubik_placement_allows_overhang_if_the_cube_is_supported():
     scene = load_scene(CONFIG.with_name('scene_rubik.yaml'))
     cx, cy, _ = scene['platform']['center']
     pose = Pose(position=Point(x=cx, y=cy, z=.12), orientation=Quaternion(w=1.))
@@ -52,10 +56,21 @@ def test_rubik_placement_checks_height_and_whole_footprint():
     assert not cube_on_platform(scene, pose)
     pose.position.z = .12
     pose.position.y += .025
+    assert cube_on_platform(scene, pose)
+    pose.position.y = cy + .045
     assert not cube_on_platform(scene, pose)
-    pose.position.y = cy
+    pose.position.y = cy + .025
     pose.orientation = Quaternion(z=math.sin(math.pi / 8), w=math.cos(math.pi / 8))
     assert cube_on_platform(scene, pose)
+
+
+@pytest.mark.parametrize(('preset', 'y'), [('center', -.100), ('left', -.075), ('right', -.125)])
+def test_rubik_start_position_drives_spawn_and_approach(tmp_path, preset, y):
+    scene = load_scene(CONFIG.with_name('scene_rubik.yaml'), cube_start=preset)
+    cube = ET.parse(write_world(scene, tmp_path / 'rubik.sdf')).find("world/model[@name='cube']")
+    assert list(map(float, cube.findtext('pose').split()[:3])) == pytest.approx([.2615, y, .0205])
+    assert approach_target(scene) == pytest.approx([.2615, y, .1405])
+    assert scene['platform']['center'] == [.2615, .10, .05]
 
 
 def test_gazebo_and_moveit_collision_geometry_match(tmp_path):
