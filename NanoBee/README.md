@@ -80,9 +80,10 @@ one-list-per-key form is still accepted):
 | `motion.blend` | `true`: consecutive `T` segments run back to back without stopping (smooth ROS trajectories) |
 | `motion.min_speed` | start/stop speed in steps/s; a lower commanded jog or move speed is honored instead of being raised to this value |
 | `joints.jointN.idle_disable`, `motion.idle_timeout_ms` | switch the driver off after this long at rest (cooler, less power); wakes on the next move, keeps the home reference (status `O:`) |
-| `joints.jointN.homing` | `none`, `edge` (switch = `home_offset_deg`) or `center` (switch hit from both sides, middle = `home_offset_deg`) |
-| `joints.jointN.homing_dir` | direction of the first approach to the switch |
+| `joints.jointN.homing` | `none`, `edge` (switch = `home_offset_deg`), `center` (switch hit from both sides, middle = `home_offset_deg`) or `sensorless` (no switch: drives into the mechanical hard stop, which becomes `home_offset_deg`; any joint) |
+| `joints.jointN.homing_dir` | direction of the first approach to the switch / hard stop |
 | `joints.jointN.homing_speed`, `homing_max_travel` | optional per-joint homing seek speed (steps/s) and search distance (degrees); `0` = `homing.speed` / `homing.max_travel` |
+| `joints.jointN.sensorless_speed`, `sensorless_travel` | `sensorless` only: speed into the hard stop (steps/s, `0` = homing speed / 5) and distance driven toward it (degrees, `0` = `homing_max_travel`). The travel must exceed the way from any pose to the stop; the motor skips steps against the stop for the rest, so keep the speed and driver current low. After the travel the joint backs off by `homing.backoff` |
 | `joints.soft_limits`, `jointN.min_deg`, `jointN.max_deg` | moves outside the range are rejected (`err limit`) and jogs stop at the edge, once the joint is homed or set with `Z`. `arm.launch.py` also uses min/max as the ROS (URDF) joint limits – relaunch after changing them |
 | `homing.enabled` | `false` rejects `H` |
 

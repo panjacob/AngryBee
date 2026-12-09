@@ -120,6 +120,18 @@ def test_connect_reads_board_settings(rig):
     assert '/nanobee_bridge/home_joint2' in services
 
 
+def test_corrupted_settings_dump_is_read_again(rig):
+    reads = rig.fake.lines.count('SETTINGS?')
+    rig.fake.corrupt_settings = 2
+    res = call(rig.bridge._on_reload_settings)
+    assert res.success, res.message
+    assert rig.fake.lines.count('SETTINGS?') == reads + 3
+
+    rig.fake.corrupt_settings = 3
+    res = call(rig.bridge._on_reload_settings)
+    assert not res.success and 'not valid YAML' in res.message
+
+
 def test_direct_move_respects_per_joint_speed_limits(rig):
     rig.bridge._on_joint_command(JointState(
         name=['joint1', 'joint2'], position=[math.radians(10), math.radians(5)],
@@ -276,6 +288,25 @@ def test_set_zero_single_joint(rig):
     count = len(rig.fake.lines)
     res = rig.bridge._on_set_zero_joint(2, Trigger.Response())
     assert not res.success and 'Idle' in res.message
+    assert not any(line.startswith('Z') for line in rig.fake.lines[count:])
+    with rig.fake.cond:
+        rig.fake.state = 'Idle'
+    wait_for(lambda: rig.bridge._fresh_status()['state'] == 'Idle')
+
+
+def test_set_position_calibrates_one_joint(rig):
+    with rig.fake.cond:
+        rig.fake.pos = [100, 200, 300, 400, 500]
+    wait_for(lambda: rig.bridge._fresh_status()['steps'][3] == 400)
+    msg = JointState(name=['joint4'], position=[math.radians(2.0)])
+    rig.bridge._on_set_position(msg)
+    assert f'Z 100 200 300 {steps(math.radians(2.0))} 500' in rig.fake.lines
+    with rig.fake.cond:
+        rig.fake.state = 'Run'
+    wait_for(lambda: rig.bridge._fresh_status()['state'] == 'Run')
+    count = len(rig.fake.lines)
+    rig.bridge._on_set_position(msg)
+    rig.bridge._on_set_position(JointState(name=['nope'], position=[0.0]))
     assert not any(line.startswith('Z') for line in rig.fake.lines[count:])
     with rig.fake.cond:
         rig.fake.state = 'Idle'

@@ -15,7 +15,7 @@ NUM_JOINTS = 5
 STEP_TICK_HZ = 20000           # firmware ISR rate: timed segments are rounded to 50 us
 MAX_SEGMENT_MS = 60000.0       # longest T segment the firmware accepts
 SPEED_MARGIN = 1.02            # firmware accepts T segments up to max_speed * 1.02 + 1 steps/s
-HOMING_MODES = ('none', 'edge', 'center')
+HOMING_MODES = ('none', 'edge', 'center', 'sensorless')
 MAX_LINE = 255                 # firmware serial line buffer (256 incl. terminator)
 
 STATUS_RE = re.compile(
@@ -82,7 +82,7 @@ class BoardSettings:
     max_speed: list                # steps/s
     max_accel: list                # steps/s^2
     min_speed: float               # steps/s, start/stop speed
-    homing: list                   # 'none' | 'edge' | 'center'
+    homing: list                   # 'none' | 'edge' | 'center' | 'sensorless'
     soft_limits: bool
     min_deg: list
     max_deg: list

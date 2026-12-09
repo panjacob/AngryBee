@@ -283,6 +283,15 @@ def test_jog_rejects_unknown_joints_and_nonfinite_speed(viewer, values):
     assert not viewer.jog(values)[0]
 
 
+def test_sensorless_home_joint_has_no_endstop_lamp(viewer):
+    viewer.simulation = False
+    viewer.joint_settings = {'joint1': {'homing': 'center', 'max_speed_deg_s': 45.},
+                             'joint4': {'homing': 'sensorless', 'max_speed_deg_s': 45.},
+                             'joint5': {'homing': 'none', 'max_speed_deg_s': 45.}}
+    assert viewer.active_home_joints() == ['joint1', 'joint4']
+    assert viewer.endstop_joints(['joint1', 'joint4']) == ['joint1']
+
+
 def test_direct_move_publishes_scaled_joint_velocity_limits(viewer):
     from builtin_interfaces.msg import Time
     viewer.max_jog_speed = 120.

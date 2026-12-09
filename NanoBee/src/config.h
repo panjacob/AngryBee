@@ -16,8 +16,9 @@ constexpr uint8_t STEP_BIT[NUM_JOINTS] = { 1, 4, 7, 10, 13 };
 constexpr uint8_t DIR_BIT[NUM_JOINTS]  = { 2, 5, 8, 11, 14 };
 constexpr bool    EN_ACTIVE_LOW        = true;
 
-// Endstop inputs (X, Y, Z connectors); -1 = joint has no endstop
-constexpr int ENDSTOP_PIN[NUM_JOINTS] = { 33, 32, 22, -1, -1 };
+// Endstop inputs (X, Y, Z connectors, joint4 on MT_DET); -1 = joint has no endstop
+// GPIO35 is input-only without an internal pull-up: relies on the board's MT_DET pull-up.
+constexpr int ENDSTOP_PIN[NUM_JOINTS] = { 33, 32, 22, 35, -1 };
 
 constexpr int PIN_SERVO = 2;  // servo header (gripper)
 

@@ -1,4 +1,5 @@
-# Gazebo: table and banana
+cd ~/ROS2 && source install/setup.bash
+ros2 launch arm_start arm.launch.py use_hardware:=false simulator:=gazebo rviz:=false# Gazebo: table and banana
 
 The Gazebo backend extends the existing MoveIt/web workflow with a physical arm
 model on a separate stand, a table, floor and a curved banana. It uses the same

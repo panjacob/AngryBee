@@ -492,6 +492,54 @@ async function main() {
   assert.equal(element('boardConfigStatus').textContent, 'Board rejected config');
   assert.equal(element('boardConfigStatus').className, 'bad');
   assert.equal(element('msg').textContent, 'Board rejected config');
+
+  // Gripper jaws from arm_vision gripper_jaws: gauge ring, readout, camera overlay, camera homing.
+  state.jaws = {node: true, ok: true, joint: 'joint4', gap_px: 5.3, jaw_deg: 3.5, closed: false,
+                image: [320, 240], edges: [[100, 133.2, 138.5], [110, 133.4, 138.7]], age_s: 0.05,
+                homing: {state: 'idle', message: '', available: true}};
+  state.joints = {joint4: {position_deg: 0.1}};
+  element('cam').hidden = false;
+  await run('poll()');
+  assert.ok(element('camdot_joint4') && !element('camdot_joint1'));
+  assert.equal(element('camdot_joint4').className, 'dot cam');
+  assert.match(element('jawsReadout_joint4').innerHTML, /camera 3\.50°[\s\S]*Δ −3\.40°[\s\S]*gap 5\.3 px/);
+  assert.equal(element('jawsHome_joint4').disabled, false);
+  assert.match(element('cam_jawsLabels').innerHTML, /JAWS 3\.50°[\s\S]*5\.3 px/);
+  assert.match(element('cam_jaws').innerHTML, /polyline class="edge left" points="133.2,100 133.4,110"/);
+  assert.equal(element('cam_jaws').style.display, 'block');
+  assert.equal(element('jawsToggle').hidden, false);
+  await run('jawsHome()');
+  assert.equal(requests.at(-1).url, '/api/jaws/home');
+  state.jaws = {...state.jaws, closed: true, gap_px: 0, jaw_deg: 0, homing: {state: 'running', message: 'step 2', available: true}};
+  await run('poll()');
+  assert.equal(element('camdot_joint4').className, 'dot cam closed');
+  assert.equal(element('jawsHome_joint4').textContent, 'Abort camera homing');
+  assert.match(element('cam_jawsLabels').innerHTML, /CAMERA HOMING/);
+  await run('jawsHome()');
+  assert.equal(requests.at(-1).url, '/api/jaws/abort');
+  // A gripped object hides the gap: jaws located by their shape, object box and chip, no Δ.
+  state.jaws = {...state.jaws, closed: false, gap_px: 110, jaw_deg: 72.4, source: 'template',
+                object: {label: 'object', box: [90, 78, 193, 205], area: 0.57, held: true},
+                homing: {state: 'idle', available: true}};
+  await run('poll()');
+  assert.match(element('cam_jaws').innerHTML, /<rect class="object held" x="90" y="78" width="103" height="127"/);
+  assert.match(element('cam_jawsLabels').innerHTML, /object · held[\s\S]*by jaw shape/);
+  assert.match(element('jawsReadout_joint4').innerHTML, /object held/);
+  assert.doesNotMatch(element('jawsReadout_joint4').innerHTML, /Δ/);
+  // Segmentation: jaws red, object green, both under the edges; the outline replaces the box.
+  state.jaws = {...state.jaws, segments: {jaws: [[0, 90, 80, 90, 80, 205, 0, 205], [1, 2]],
+                                          object: [[95, 80, 190, 80, 190, 200, 95, 200]]}};
+  await run('poll()');
+  const overlay = element('cam_jaws').innerHTML;
+  assert.match(overlay, /^<polygon class="seg jaws" points="0,90 80,90 80,205 0,205"\/><polygon class="seg object" points="95,80 190,80 190,200 95,200"\/>/);
+  assert.equal((overlay.match(/class="seg /g) || []).length, 2);   // the 1-point jaw polygon is dropped
+  assert.doesNotMatch(overlay, /<rect class="object/);
+  assert.ok(overlay.indexOf('class="seg object"') < overlay.indexOf('class="edge left"'));
+  run('toggleJawsOverlay()');
+  assert.equal(element('cam_jaws').style.display, 'none');
+  delete state.jaws;
+  await run('poll()');
+  assert.equal(element('camdot_joint4'), null);
   checkHelpHover();
   console.log('PASS: initial empty DOM, delayed ROS state, new rows and HTTP reconnect');
 }

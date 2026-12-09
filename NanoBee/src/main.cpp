@@ -13,6 +13,7 @@
 //                                     after motion.idle_timeout_ms at rest and wake on the next move
 //   Z [p0 p1 p2 p3 p4]                set current position (default 0); joints count as referenced
 //   H [j]                             home joint j, or all joints with joints.jointN.homing != none
+//                                     (edge / center on the endstop, sensorless into the hard stop)
 //   V speed accel                     default speed/accel (until reboot)
 //   G us                              servo pulse on GPIO2 (500..2500, 0 = off)
 //   VER                               "NanoBee <protocol> joints=<n>"
@@ -73,10 +74,13 @@ static void updateLimits() {
 }
 
 // ---------------- Homing ----------------
-// edge:   approach the switch in homing_dir, back off, touch again slowly; that point = home_offset_deg.
-// center: touch the switch from both sides of the travel; the middle = home_offset_deg.
+// edge:       approach the switch in homing_dir, back off, touch again slowly; that point = home_offset_deg.
+// center:     touch the switch from both sides of the travel; the middle = home_offset_deg.
+// sensorless: no switch. Drive sensorless_travel in homing_dir at sensorless_speed so the joint ends
+//             up pressed against its mechanical hard stop (the motor skips steps there); that point =
+//             home_offset_deg, then back off by homing.backoff.
 
-enum HomePhase { H_NONE, H_SEEK, H_BACKOFF, H_CLEAR, H_LOCATE, H_LEAVE, H_RETRACT };
+enum HomePhase { H_NONE, H_SEEK, H_BACKOFF, H_CLEAR, H_LOCATE, H_LEAVE, H_RETRACT, H_HARDSTOP };
 static HomePhase homePhase = H_NONE;
 static int       homeJoint = -1;
 static uint8_t   homeQueue = 0;  // joints still to home after the current one (bit mask)
@@ -149,6 +153,14 @@ static void startHomingJoint(int j) {
     updateLimits();
     touchNo   = 0;
     seekGuard = 0;
+    if (cfg.homing[j] == HOME_SENSORLESS) {
+        touchDir = cfg.homingDir[j];
+        float   speed  = cfg.sensorlessSpeed[j] > 0 ? cfg.sensorlessSpeed[j] : homeSpeed(j) / 5;
+        int32_t travel = cfg.sensorlessTravelDeg[j] > 0 ? degToSteps(j, cfg.sensorlessTravelDeg[j]) : homeMaxTravel(j);
+        moveJoint(j, jointPos(j) + touchDir * travel, speed);
+        beginPhase(H_HARDSTOP);
+        return;
+    }
     startTouch(cfg.homingDir[j]);
 }
 
@@ -234,6 +246,13 @@ static void homingTask() {
                 homeFail("endstop stays triggered");
             } else if (stopped) {
                 homeFail("aborted");
+            }
+            break;
+        case H_HARDSTOP:  // the full travel is done: the joint rests against its hard stop
+            if (stopped) {
+                Motion::setPosition(j, degToSteps(j, cfg.homeOffsetDeg[j]));
+                moveJoint(j, jointPos(j) - touchDir * cfg.homingBackoff, homeSpeed(j));
+                beginPhase(H_RETRACT);
             }
             break;
         case H_RETRACT:
@@ -504,7 +523,15 @@ static bool   cfgReceiving = false;
 static String cfgYaml;
 
 static void printBlock(const String& y) {
-    Serial.print(y);
+    // Line by line with a short pause: a long burst loses bytes on a USB serial link (usbipd).
+    for (int i = 0, n = y.length(); i < n;) {
+        int e = y.indexOf('\n', i);
+        if (e < 0) e = n - 1;
+        Serial.write((const uint8_t*)y.c_str() + i, e - i + 1);
+        Serial.flush();
+        delay(3);
+        i = e + 1;
+    }
     if (!y.endsWith("\n")) Serial.println();
     Serial.println("END");
 }

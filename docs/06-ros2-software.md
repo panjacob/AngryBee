@@ -42,13 +42,14 @@ Source: [nanobee_bridge.py](../src/arm_nanobee_bridge/arm_nanobee_bridge/nanobee
 | `~/home_<joint>` (srv) | `std_srvs/Trigger` | `H j`: home one joint; refused with a reason if the board has `homing: none` for it (joint1 `center`: switch found from both sides, the middle becomes `home_offset_deg`; joint2 `edge`: from the top toward +90° until the switch) |
 | `~/homing_status` (pub, latched) | `std_msgs/String` | Homing progress / result text |
 | `~/homed` (pub) | `std_msgs/String` | Comma-separated referenced (homed or zeroed) joints (board `H:`); web **Homing** column |
-| `~/joint_settings` (pub, latched) | `std_msgs/String` | JSON per joint from the board settings: `{"jointN": {"homing": "center"/"edge"/"none", "max_speed_deg_s": …}}`; web jog % and Home buttons |
+| `~/joint_settings` (pub, latched) | `std_msgs/String` | JSON per joint from the board settings: `{"jointN": {"homing": "center"/"edge"/"sensorless"/"none", "max_speed_deg_s": …}}`; web jog % and Home buttons |
 | `~/stop` (srv) | `std_srvs/Trigger` | `S`: decelerate to a stop, drop queued motion, cancel homing; aborts the trajectory goal and jog. If `S` is not acknowledged the instant halt `!` is sent. Disarms all motion (trajectory, joint_command, jog, homing) until `~/unlock` (web **START**) |
 | `~/armed` (pub, latched) | `std_msgs/Bool` | `false` after STOP or a fault (all motion refused), `true` after `~/unlock` |
 | `~/unlock` (srv) | `std_srvs/Trigger` | Web **START**: `E 1` (enable the motors) and re-arm all motion after STOP or a fault; fails (stays disarmed) if the board does not answer `ok`. Refused while a trajectory goal is active. Never homes |
 | `~/motors` (srv) | `std_srvs/SetBool` | `E 1` / `E 0`: enable / disable the drivers. Disabled joints can be moved by hand; the board then forgets the home reference |
 | `~/set_zero` (srv) | `std_srvs/Trigger` | `Z`: joints that are not referenced (homed or zeroed) get position 0; referenced joints keep theirs. Board must be `Idle` |
 | `~/set_zero_<joint>` (srv) | `std_srvs/Trigger` | Manual homing (web **Current position is 0**): `Z` with the joint's current position set to 0, from any position and whether homed or not; other joints keep their positions. The joint becomes referenced (soft limits apply from the new zero). Board must be `Idle`, no goal/jog/stream active; result on `~/homing_status` |
+| `~/set_position` (sub) | `sensor_msgs/JointState` | Relabel named joints: `Z` with each joint's current position set to the given value [rad], without moving; other joints keep theirs. Same conditions as `~/set_zero_<joint>`; result on `~/homing_status`. Used by camera homing of the gripper ([arm_vision](../src/arm_vision/README.md#jaw-edges-and-camera-homing-gripper_jaws)) |
 | `~/reload_settings` (srv) | `std_srvs/Trigger` | Read the board settings again (`SETTINGS?`) after changing its config.yaml |
 | `~/push_config` (srv) | `std_srvs/Trigger` | Upload the file at parameter `config_path` (`arm.launch.py`: `NanoBee/NanoBeeDriver/config.yaml`) with `CONFIG`…`END`, then reload the settings. Board must be `Idle`, no goal/jog active; the firmware validates the file and answers `err ...` if it rejects it. Changed homing modes need a bridge restart (home services) |
 
@@ -192,6 +193,7 @@ http://localhost:8080 (from Windows too).
 - Hold − / + to jog a joint; **Jog speed** is a percentage (1–100 %) of each joint's `max_speed` from the board config.yaml (bridge `~/joint_settings`; in Gazebo of `max_jog_speed`), still capped by the bridge `max_jog_speed`. One shared "Target" column for planning or direct movement; **Joint units** selects degrees (default) or radians for joint positions, targets and gauges. On hardware each row has one Home button: **Home center** / **Home edge** for joints whose board `homing` is not `none` (bridge `~/home_<joint>`), otherwise **Current position is 0** (manual homing: after confirmation the joint's current position becomes 0°, via `~/set_zero_<joint>`). The hardware joint table also has a **Homing** column (`homed`, `homing…`, `failed`, `not homed`), an **Endstop** column (`PRESSED` / `released` for joints with a switch) and a **Motor** column per joint: `ON` (powered), `sleep` (power-save: `joints.jointN.idle_disable` switched the driver off after `motion.idle_timeout_ms` at rest; wakes on the next move), `OFF` (drivers disabled) or `–` (no fresh status).
 - Changing joint units preserves physical targets and an unchanged ready plan. TCP angles remain in degrees; the HTTP API still uses degrees and degrees/s.
 - "Position gauge" spans each joint's configured limits, with the midpoint marked; the dot shows the current position (red and pinned to the end if outside). Limits come from the URDF generated from `config.yaml` at launch, so edited limits require a relaunch.
+- Gripper (joint4) with the `gripper_jaws` node running: a second ring on the gauge shows the jaw angle the wrist camera measures, with chips for motor, camera, Δ and gap; camera 1 shows the detected jaw edges (**Jaw edges** toggle), with the jaws segmented in red and any object between them in green (`object · held`); **Home (camera)** closes until the camera sees the jaws touch and sets that as 0 ([arm_vision](../src/arm_vision/README.md#jaw-edges-and-camera-homing-gripper_jaws)).
 - TCP position: the panel reads the reference frame → selected TCP transform from TF
   and displays that TCP origin (X/Y/Z in millimetres, angles in degrees). It marks the
   position unavailable if joint states or the transform become stale. The web node's
@@ -242,7 +244,7 @@ HTTP API (JSON body, `Content-Type: application/json` required): `/api/jog` `{"j
 `/api/goto` `{"joint1": deg}`, `/api/plan` `{"joint1": deg, ..., "joint5": deg}`,
 `/api/plan_tcp` `{"tcp_name": "gripper_tip", "x_mm": 100, "y_mm": 0, "z_mm": 200}`,
 `/api/execute` `{"plan_id": "..."}`,
-`/api/home` `{"joint": "joint1"}`, `/api/set_zero` `{"joint": "joint3"}` (bridge `~/set_zero_<joint>`; hardware only), `/api/stop`, `/api/unlock`,
+`/api/home` `{"joint": "joint1"}`, `/api/set_zero` `{"joint": "joint3"}` (bridge `~/set_zero_<joint>`; hardware only), `/api/jaws/home`, `/api/jaws/abort` (`gripper_jaws` camera homing), `/api/stop`, `/api/unlock`,
 `/api/motors` `{"enable": true|false}` (bridge `~/motors`; hardware only, refused while a plan executes),
 `/api/board_config` `{"yaml": "..."}` (saves `board_config_path` and calls bridge `~/push_config`;
 the file is restored if the board rejects it; `GET /api/board_config` returns the file),

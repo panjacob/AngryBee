@@ -67,19 +67,22 @@ static bool applyJointKey(int j, const String& k, const String& v, Settings& s) 
         s.homingDir[j] = d;
         return true;
     }
-    if (k == "homing") {  // none | edge | center
+    if (k == "homing") {  // none | edge | center | sensorless
         HomingMode m;
         if (v == "none") m = HOME_NONE;
         else if (v == "edge") m = HOME_EDGE;
         else if (v == "center") m = HOME_CENTER;
+        else if (v == "sensorless") m = HOME_SENSORLESS;
         else return false;
-        if (m != HOME_NONE && ENDSTOP_PIN[j] < 0) return false;  // no endstop input on that slot
+        if ((m == HOME_EDGE || m == HOME_CENTER) && ENDSTOP_PIN[j] < 0) return false;  // no endstop input on that slot
         s.homing[j] = m;
         return true;
     }
     if (k == "home_offset_deg") return toFloat(v, s.homeOffsetDeg[j], -100000, 100000);
     if (k == "homing_speed") return toFloat(v, s.jointHomingSpeed[j], 0, hz);
     if (k == "homing_max_travel") return toFloat(v, s.jointHomingMaxTravelDeg[j], 0, 100000);
+    if (k == "sensorless_speed") return toFloat(v, s.sensorlessSpeed[j], 0, hz);
+    if (k == "sensorless_travel") return toFloat(v, s.sensorlessTravelDeg[j], 0, 100000);
     if (k == "min_deg") return toFloat(v, s.minDeg[j], -100000, 100000);
     if (k == "max_deg") return toFloat(v, s.maxDeg[j], -100000, 100000);
     return false;
@@ -211,7 +214,7 @@ bool parse(const String& yaml, Settings& out, String& err) {
 }
 
 String toYaml(const Settings& s) {
-    static const char* MODES[] = { "none", "edge", "center" };
+    static const char* MODES[] = { "none", "edge", "center", "sensorless" };
     String y;
     y += "# NanoBee settings. Units: steps, steps/s, steps/s^2. joint1..joint5 = driver slots X, Y, Z, E0, E1.\n";
     y += "wifi:\n";
@@ -240,6 +243,8 @@ String toYaml(const Settings& s) {
         y += "    home_offset_deg: " + String(s.homeOffsetDeg[j], 3) + "\n";
         y += "    homing_speed: " + String(s.jointHomingSpeed[j], 0) + "\n";
         y += "    homing_max_travel: " + String(s.jointHomingMaxTravelDeg[j], 3) + "\n";
+        y += "    sensorless_speed: " + String(s.sensorlessSpeed[j], 0) + "\n";
+        y += "    sensorless_travel: " + String(s.sensorlessTravelDeg[j], 3) + "\n";
         y += "    min_deg: " + String(s.minDeg[j], 3) + "\n";
         y += "    max_deg: " + String(s.maxDeg[j], 3) + "\n";
     }

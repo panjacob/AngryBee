@@ -79,9 +79,10 @@ The older form with one list per key (`steps_per_deg: [a, b, c, d, e]`) is still
 | `joints.jointN.max_speed`, `max_accel` | in steps/s, steps/s² (6400 = 360°/s) |
 | `joints.jointN.dir_invert` | flip a joint's direction |
 | `joints.jointN.idle_disable` | `true`: the joint's driver switches off after `motion.idle_timeout_ms` at rest (cooler motors/drivers, less power) and wakes on the next move. Position and home reference are kept, so use it only for joints that hold their pose unpowered (now joint1 + joint5) |
-| `joints.jointN.homing` | `none`, `edge` (switch = `home_offset_deg`) or `center` (switch hit from both sides, middle = `home_offset_deg`); joint1 = `center`, joint2 = `edge`, the others `none` |
+| `joints.jointN.homing` | `none`, `edge` (switch = `home_offset_deg`), `center` (switch hit from both sides, middle = `home_offset_deg`) or `sensorless` (no switch: drives into the mechanical hard stop = `home_offset_deg`, works on any joint); joint1 = `center`, joint2/joint3 = `edge`, joint4 = `sensorless`, joint5 `none` |
 | `joints.jointN.homing_dir`, `home_offset_deg` | direction of the first approach; angle given to the home reference |
 | `joints.jointN.homing_speed`, `homing_max_travel` | optional per-joint seek speed (steps/s, slow touch = speed / 5) and search distance (degrees); `0` = use `homing.speed` / `homing.max_travel` |
+| `joints.jointN.sensorless_speed`, `sensorless_travel` | `sensorless` only: speed into the hard stop (steps/s, `0` = homing speed / 5) and distance driven toward it (degrees, `0` = `homing_max_travel`); the travel must exceed the way from any pose to the stop. The motor skips steps against the stop for the rest, so keep speed and Vref low; the reference is repeatable to about ±2 full steps |
 | `joints.soft_limits`, `jointN.min_deg`, `jointN.max_deg` | global switch; range per joint, enforced once the joint is referenced (homed or set with `Z`) |
 | `motion.blend` | `true`: timed `T` segments run back to back without stopping (needed for smooth ROS trajectories) |
 | `motion.default_speed`, `default_accel`, `jog_timeout_ms` | `M` defaults, jog watchdog |

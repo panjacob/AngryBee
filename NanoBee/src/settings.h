@@ -2,7 +2,8 @@
 #include <Arduino.h>
 #include "config.h"
 
-enum HomingMode : uint8_t { HOME_NONE, HOME_EDGE, HOME_CENTER };
+// sensorless: no switch; drive into the mechanical hard stop (the motor skips steps there).
+enum HomingMode : uint8_t { HOME_NONE, HOME_EDGE, HOME_CENTER, HOME_SENSORLESS };
 
 // Runtime-tunable settings, loaded from /config.yaml on LittleFS.
 struct Settings {
@@ -31,6 +32,10 @@ struct Settings {
     float      homeOffsetDeg[NUM_JOINTS] = { 0, 0, 0, 0, 0 };  // position assigned at the home reference
     float      jointHomingSpeed[NUM_JOINTS]     = { 0, 0, 0, 0, 0 };  // steps/s, 0 = homing.speed
     float      jointHomingMaxTravelDeg[NUM_JOINTS] = { 0, 0, 0, 0, 0 };  // degrees, 0 = homing.max_travel
+    // sensorless homing: speed into the hard stop (steps/s, 0 = homing speed / 5) and the distance
+    // driven toward it (degrees, 0 = homing_max_travel); must exceed the travel from any pose to the stop.
+    float      sensorlessSpeed[NUM_JOINTS]     = { 0, 0, 0, 0, 0 };
+    float      sensorlessTravelDeg[NUM_JOINTS] = { 0, 0, 0, 0, 0 };
     bool       softLimits = true;  // active per joint once it is referenced (homed or Z)
     float      minDeg[NUM_JOINTS] = { -180, -180, -180, -180, -180 };
     float      maxDeg[NUM_JOINTS] = { 180, 180, 180, 180, 180 };

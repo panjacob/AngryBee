@@ -275,6 +275,40 @@ def _launch(context):
     if default_cameras:
         camera_actions.extend([camera, camera2_bridge, camera2_node])
 
+    grasp_actions = []
+    if (IfCondition(LaunchConfiguration('grasp')).evaluate(context) and not gazebo
+            and cameras_enabled):
+        # Camera 1 (the wrist camera) looks at the gripper jaws.
+        grasp_actions.append(Node(
+            package='arm_vision',
+            executable='grasp_node',
+            name='grasp',
+            parameters=[{
+                'image_topic': '/camera_1/image_raw' if config else 'camera/image_raw',
+                'prompts': [p.strip() for p in
+                            LaunchConfiguration('grasp_prompts').perform(context).split(',')
+                            if p.strip()],
+                'web_port': ParameterValue(LaunchConfiguration('grasp_web_port'), value_type=int),
+                # Off until the dashboard's "Gripper segmentation" button (or a grasp) enables it.
+                'perception_enabled': False,
+            }],
+            output='screen',
+        ))
+
+    if cameras_enabled and not gazebo:
+        # Jaw edges in the wrist camera (dashboard overlay) and camera homing of the gripper.
+        grasp_actions.append(Node(
+            package='arm_vision',
+            executable='gripper_jaws',
+            name='gripper_jaws',
+            parameters=[{
+                'image_topic': ('/camera_1/image_raw/compressed' if config
+                                else '/camera/image_raw/compressed'),
+                'bridge_ns': controller_ns,
+            }],
+            output='screen',
+        ))
+
     return [
         *gazebo_actions,
         Node(
@@ -335,6 +369,7 @@ def _launch(context):
         ),
         hardware,
         *camera_actions,
+        *grasp_actions,
         Node(
             package='rviz2',
             executable='rviz2',
@@ -428,5 +463,12 @@ def generate_launch_description():
                                           '{windows_host} = Windows as seen from WSL'),
         DeclareLaunchArgument('usb_cameras_config', default_value='',
             description='YAML list of camera devices for the physical arm'),
+        DeclareLaunchArgument('grasp', default_value='true', choices=['true', 'false'],
+                              description='Grasp node for camera 1 (arm_vision): gripper '
+                                          'segmentation (dashboard button) and automatic '
+                                          'grasping; page on grasp_web_port'),
+        DeclareLaunchArgument('grasp_prompts', default_value='kiwi,kiwi fruit',
+                              description='Comma-separated object names for YOLO-World'),
+        DeclareLaunchArgument('grasp_web_port', default_value='8090'),
         OpaqueFunction(function=_launch),
     ])

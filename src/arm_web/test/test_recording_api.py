@@ -35,6 +35,8 @@ def api(tmp_path):
         _episode_gate=threading.Lock(),
         store=StateStore(), numbered_cameras=False,
         cameras={'camera': CameraFrames(), 'camera2': CameraFrames()},
+        vision=CameraFrames(), vision_snapshot=lambda: {'available': False, 'node': False},
+        jaws_snapshot=lambda: {'node': False},
         gamepad_settings=SimpleNamespace(snapshot=lambda: {}),
         plan_snapshot=lambda: {'state': 'none'},
         jog=lambda body: (requests.append(body) or False, 'Controller is stopped'))

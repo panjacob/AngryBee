@@ -208,6 +208,26 @@
               background: var(--accent); border: 2px solid var(--bg); transition: left .1s linear; }
   .bar .dot.out { background: var(--red); box-shadow: 0 0 10px rgba(255, 69, 58, .8); }
   .bar .dot.none { display: none; }
+  /* Gripper: camera-measured jaw opening as a ring around the motor dot, joined by the error. */
+  .bar .dot.cam { width: 18px; height: 18px; margin: -9px 0 0 -9px; background: transparent; z-index: 1;
+                  border: 2.5px solid var(--honey); box-shadow: 0 0 8px rgba(255, 196, 23, .55), inset 0 0 4px rgba(255, 196, 23, .4); }
+  .bar .dot.cam.closed { border-color: var(--green); box-shadow: 0 0 8px rgba(48, 209, 88, .6); }
+  .bar .dot.cam.none { display: none; }
+  .bar .camdelta { position: absolute; top: 50%; height: 2px; margin-top: -1px; border-radius: 1px; pointer-events: none;
+                   background: repeating-linear-gradient(90deg, var(--honey) 0 3px, transparent 3px 5px); transition: left .1s linear, width .1s linear; }
+  .jaws-readout { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; font: 600 .68em var(--mono); font-variant-numeric: tabular-nums; }
+  .jaws-readout .chip { display: inline-flex; align-items: center; gap: 5px; padding: 1px 7px; border-radius: 999px; white-space: nowrap;
+                        background: var(--raised); border: 1px solid var(--hairline); color: var(--text-2); }
+  .jaws-readout .chip i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; }
+  .jaws-readout .chip.motor i { background: var(--accent); }
+  .jaws-readout .chip.cam i { width: 6px; height: 6px; border: 2px solid var(--honey); }
+  .jaws-readout .chip.warn { color: var(--honey); border-color: rgba(255, 196, 23, .4); }
+  .jaws-readout .chip.ok { color: var(--green); border-color: rgba(48, 209, 88, .3); }
+  .jaws-readout .chip.bad { color: var(--red); border-color: rgba(255, 69, 58, .35); }
+  .jaws-homing { margin-top: 3px; font-size: .7em; color: var(--text-2); overflow-wrap: anywhere; }
+  .jaws-homing.running { color: var(--honey); } .jaws-homing.done { color: var(--green); } .jaws-homing.failed { color: var(--red); }
+  .home-stack { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
+  [id^="jawsHome_"][aria-pressed="true"] { outline: 2px solid var(--honey); }
   .scale { display: flex; justify-content: space-between; gap: .3em; min-width: max-content; font-size: .68em; color: var(--text-3); font-variant-numeric: tabular-nums; }
 
   /* ---------- cameras ---------- */
@@ -216,6 +236,36 @@
   .cameras h3 { font-size: .86rem; }
   .cameras p { margin: 0 0 .45rem; font-size: .75rem; overflow-wrap: anywhere; }
   img.camera { display: block; height: var(--preview-height); width: auto; margin: 0 auto; border-radius: 5px; background: #000; border: 1px solid var(--hairline); }
+  /* Jaw edges (arm_vision gripper_jaws) drawn over the wrist camera. */
+  .jaws-frame { position: relative; width: fit-content; max-width: 100%; margin: 0 auto; }
+  .jaws-overlay { position: absolute; inset: 1px; width: calc(100% - 2px); height: calc(100% - 2px); pointer-events: none; overflow: visible; }
+  .jaws-overlay .gap { fill: rgba(255, 196, 23, .16); }
+  .jaws-overlay .edge { fill: none; stroke-width: 2; stroke-linejoin: round; vector-effect: non-scaling-stroke; filter: drop-shadow(0 0 2px rgba(0, 0, 0, .9)); }
+  .jaws-overlay .edge.left { stroke: var(--accent); }
+  .jaws-overlay .edge.right { stroke: var(--honey); }
+  .jaws-overlay .span { stroke: #fff; stroke-width: 1.5; vector-effect: non-scaling-stroke; filter: drop-shadow(0 0 2px #000); }
+  .jaws-overlay.closed .edge { stroke: var(--green); }
+  .jaws-overlay.closed .gap { fill: rgba(48, 209, 88, .2); }
+  .jaws-labels { position: absolute; inset: 0; pointer-events: none; font: 700 11px var(--mono); font-variant-numeric: tabular-nums; }
+  .jaws-labels span { position: absolute; padding: 2px 6px; border-radius: 999px; white-space: nowrap;
+                      background: rgba(10, 14, 20, .78); color: #fff; border: 1px solid rgba(255, 255, 255, .18); }
+  .jaws-labels .measure { transform: translate(-50%, 6px); }
+  .jaws-labels .badge { left: 6px; top: 6px; letter-spacing: .05em; color: var(--honey); border-color: rgba(255, 196, 23, .5); }
+  .jaws-labels .badge.closed { color: var(--green); border-color: rgba(48, 209, 88, .5); }
+  .jaws-labels .badge.lost { color: var(--text-2); }
+  .jaws-labels .badge.homing { color: #1a1300; background: var(--honey); border-color: transparent; }
+  .jaws-overlay .seg { stroke-width: 1.2; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+  .jaws-overlay .seg.jaws { fill: rgba(255, 59, 48, .38); stroke: rgba(255, 105, 97, .9); }
+  .jaws-overlay .seg.object { fill: rgba(48, 209, 88, .4); stroke: #4be27a; }
+  .jaws-overlay .object { fill: none; stroke: #30d158; stroke-width: 1.5; stroke-dasharray: 5 4; vector-effect: non-scaling-stroke; filter: drop-shadow(0 0 2px rgba(0, 0, 0, .9)); }
+  .jaws-overlay .object.held { stroke-dasharray: none; fill: rgba(48, 209, 88, .08); }
+  .jaws-labels .object { transform: translate(-50%, calc(-100% - 4px)); color: #8af0a8; border-color: rgba(48, 209, 88, .6); }
+  .jaws-labels .object.held { color: #fff; background: rgba(28, 140, 60, .88); }
+  .jaws-labels .shape { right: 6px; top: 6px; color: var(--text-2); font-size: 10px; }
+  .jaws-readout .chip.object { color: #8af0a8; border-color: rgba(48, 209, 88, .45); }
+  .vision-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; }
+  .vision-controls .hint { margin: 0; font-size: .75rem; overflow-wrap: anywhere; }
+  #visionToggle[aria-pressed="true"] { outline: 2px solid #d03cd0; }
   .recording-controls { display: flex; flex-wrap: wrap; align-items: end; gap: .55em; }
   .recording-controls label { display: flex; flex: 1 1 15em; min-width: 0; flex-direction: column; gap: .3em; font-size: .84em; }
   .recording-controls input { min-width: 0; }
@@ -537,11 +587,22 @@
     </div>
   </header>
   <div class="panel-content">
+  <div class="vision-controls">
+    <button id="visionToggle" aria-pressed="false" onclick="toggleVision()" disabled>Gripper segmentation: off</button>
+    <span id="visionStatus" class="hint muted"></span>
+    <button id="jawsToggle" aria-pressed="true" onclick="toggleJawsOverlay()" hidden title="Jaw edges measured by arm_vision gripper_jaws">Jaw edges: on</button>
+    <button id="gripToggle" aria-pressed="false" onclick="toggleGrip()" hidden title="Close the gripper on an object seen between the jaws (stops at contact, does not squeeze); open it when there is none">Grip object: off</button>
+    <span id="gripStatus" class="hint muted" aria-live="polite"></span>
+  </div>
   <div id="cameraViews" class="cameras">
     <div>
       <h3>USB camera</h3>
       <p class="hint">Status: <span id="camStatus" class="muted">–</span></p>
-      <img id="cam" class="camera" alt="Live USB camera stream" hidden onload="sizeCameraPreviews()" onerror="cameraStreamFailed('cam')">
+      <div class="jaws-frame">
+        <img id="cam" class="camera" alt="Live USB camera stream" hidden onload="sizeCameraPreviews()" onerror="cameraStreamFailed('cam')">
+        <svg class="jaws-overlay" id="cam_jaws" preserveAspectRatio="none" aria-hidden="true" style="display: none"></svg>
+        <div class="jaws-labels" id="cam_jawsLabels" hidden></div>
+      </div>
     </div>
     <div>
       <h3>Phone camera</h3>
@@ -1005,17 +1066,67 @@ function cameraStreamFailed(id) {
   $(id).hidden = true;
 }
 
+// Gripper segmentation (arm_vision grasp node) replaces the camera 1 preview while enabled.
+let vision = null;
+let visionPending = false;
+const cameraStreamUrl = {};
+const visionShown = () => !!(vision?.enabled && vision?.available);
+
+function renderVision(state) {
+  vision = state || null;
+  const button = $('visionToggle');
+  const on = !!vision?.enabled;
+  button.textContent = 'Gripper segmentation: ' + (on ? 'on' : 'off');
+  button.setAttribute('aria-pressed', String(on));
+  button.disabled = !connected || visionPending || !vision?.node || (on && !!vision?.busy);
+  const status = $('visionStatus');
+  if (!vision?.node) {
+    status.textContent = 'Grasp node not running (launch with grasp:=true).';
+    status.className = 'hint muted';
+  } else if (on) {
+    const target = vision.target ? ` · ${vision.target.label} ${vision.target.score.toFixed(2)}` : '';
+    const gap = vision.jaw_gap_px != null ? ` · jaw gap ${vision.jaw_gap_px} px` : '';
+    status.textContent = vision.detector === 'loading' ? 'Loading detector (first time ~15 s)…'
+      : !vision.available ? 'Waiting for segmentation frames…'
+      : `${vision.message || ''}${gap}${target}`;
+    status.className = 'hint ' + (vision.detector === 'error' ? 'bad' : vision.available ? 'ok' : 'warn');
+  } else {
+    status.textContent = '';
+  }
+}
+
+async function toggleVision() {
+  if ($('visionToggle').disabled) return;
+  visionPending = true;
+  renderVision(vision);
+  try {
+    await post('/api/vision', {enable: !vision?.enabled});
+    await poll();
+  } finally {
+    visionPending = false;
+    renderVision(vision);
+  }
+}
+
 function renderCamera(id, camera) {
-  const ok = !!camera?.available;
+  const overlay = id === 'cam' && visionShown();
+  const ok = overlay || !!camera?.available;
   const status = $(id + 'Status');
-  status.textContent = ok ? (id === 'cam2' ? 'receiving frames; phone connection unknown' : 'live')
+  status.textContent = overlay ? 'live · gripper segmentation'
+    : ok ? (id === 'cam2' ? 'receiving frames; phone connection unknown' : 'live')
     : camera?.age_s == null ? CAMERAS[id].missing
     : `no new frames for ${camera.age_s.toFixed(1)} s`;
   status.className = ok ? 'ok' : 'warn';
+  const url = overlay ? '/vision.mjpg' : CAMERAS[id].stream;
+  if (cameraStreaming[id] && cameraStreamUrl[id] !== url) {
+    cameraStreaming[id] = false;
+    $(id).removeAttribute('src');
+  }
   if (ok && !$('camerasPanel').hidden && !cameraStreaming[id]) {
     cameraStreaming[id] = true;
+    cameraStreamUrl[id] = url;
     $(id).hidden = false;
-    $(id).src = CAMERAS[id].stream + '?t=' + Date.now();
+    $(id).src = url + '?t=' + Date.now();
   } else if (!ok && cameraStreaming[id]) {
     cameraStreaming[id] = false;
     $(id).hidden = true;
@@ -1051,7 +1162,11 @@ function renderCameras(cameras) {
       return `<div>
         <h3>Camera ${number}</h3>
         <p class="muted hint" id="cameraStatus_${number}"></p>
-        <img id="camera_${number}" class="camera" alt="Camera ${number}" hidden>
+        ${number === 1 ? `<div class="jaws-frame">
+          <img id="camera_1" class="camera" alt="Camera 1" hidden>
+          <svg class="jaws-overlay" id="camera_1_jaws" preserveAspectRatio="none" aria-hidden="true" style="display: none"></svg>
+          <div class="jaws-labels" id="camera_1_jawsLabels" hidden></div>
+        </div>` : `<img id="camera_${number}" class="camera" alt="Camera ${number}" hidden>`}
       </div>`;
     }).join('');
   }
@@ -1071,7 +1186,8 @@ function loadNextCameraFrame() {
   for (let i = 0; i < cameraStates.length; i++) {
     const index = nextCamera;
     nextCamera = (nextCamera + 1) % cameraStates.length;
-    if (!cameraStates[index].available) continue;
+    const overlay = index === 0 && visionShown();
+    if (!overlay && !cameraStates[index].available) continue;
     const number = index + 1;
     const image = $('camera_' + number);
     loadingCameraFrame = image;
@@ -1086,7 +1202,7 @@ function loadNextCameraFrame() {
       image.hidden = true;
       loadingCameraFrame = null;
     };
-    image.src = '/camera_' + number + '.jpg?t=' + Date.now();
+    image.src = (overlay ? '/vision.jpg' : '/camera_' + number + '.jpg') + '?t=' + Date.now();
     return;
   }
 }
@@ -1139,6 +1255,204 @@ function renderJointPositions() {
     dot.style.left = (100 * Math.max(0, Math.min(1, (d - min) / (max - min)))) + '%';
     dot.className = d < min || d > max ? 'dot out' : 'dot';
     dot.title = displayAngle(d).toFixed(angleDigits()) + angleSymbol();
+  }
+  renderJawsGauge();
+}
+
+// ---------- gripper jaws (arm_vision gripper_jaws): camera overlay, gauge ring, camera homing ----------
+let jaws = null;
+let jawsOverlayOn = true;
+let jawsPending = false;
+const jawsJoint = () => jaws?.node && typeof jaws.joint === 'string' ? jaws.joint : null;
+const jawsHomingRunning = () => jaws?.homing?.state === 'running';
+const fmtAngle = (deg, sign = false) => {
+  const value = displayAngle(deg).toFixed(angleDigits());
+  return (sign && deg > 0 ? '+' : '') + value.replace('-', '−') + angleSymbol();
+};
+
+function renderJawsGauge() {
+  const n = jawsJoint();
+  if (!n || !$('camdot_' + n)) return;
+  const dot = $('camdot_' + n), delta = $('camdelta_' + n);
+  const limits = config.joint_limits_deg?.[n];
+  const camera = jaws.ok && Number.isFinite(jaws.jaw_deg) ? jaws.jaw_deg : null;
+  const motor = latestJoints[n]?.position_deg;
+  const place = d => 100 * Math.max(0, Math.min(1, (d - limits[0]) / (limits[1] - limits[0])));
+  if (camera == null || !limits) {
+    dot.className = 'dot cam none';
+    delta.hidden = true;
+  } else {
+    dot.style.left = place(camera) + '%';
+    dot.className = 'dot cam' + (jaws.closed ? ' closed' : '');
+    dot.title = `Camera: jaws ${fmtAngle(camera)} open` + (jaws.closed ? ' (closed)' : '');
+    delta.hidden = !Number.isFinite(motor);
+    if (Number.isFinite(motor)) {
+      const [a, b] = [place(motor), place(camera)].sort((x, y) => x - y);
+      delta.style.left = a + '%';
+      delta.style.width = (b - a) + '%';
+    }
+  }
+  const chips = [];
+  if (Number.isFinite(motor)) chips.push(`<span class="chip motor" title="Motor position (steps)"><i></i>motor ${fmtAngle(motor)}</span>`);
+  if (camera != null) {
+    chips.push(`<span class="chip cam" title="Jaw opening measured by the wrist camera (0 = jaws touch)"><i></i>camera ${fmtAngle(camera)}</span>`);
+    if (Number.isFinite(motor) && !jaws.object) {
+      const error = motor - camera;
+      const cls = Math.abs(error) < 1 ? 'ok' : Math.abs(error) < 3 ? 'warn' : 'bad';
+      chips.push(`<span class="chip ${cls}" title="Motor − camera: how far the joint zero is from where the jaws really touch">Δ ${fmtAngle(error, true)}</span>`);
+    }
+    chips.push(`<span class="chip" title="Gap between the jaw edges in the image">gap ${jaws.gap_px.toFixed(1)} px</span>`);
+    if (jaws.closed) chips.push('<span class="chip ok">● closed</span>');
+    if (jaws.object?.label) {
+      const name = String(jaws.object.label).replace(/[^\w -]/g, '');
+      chips.push(`<span class="chip object" title="Object between the jaws seen by the wrist camera">${name}${jaws.object.held ? ' held' : ' between jaws'}</span>`);
+    }
+  } else {
+    chips.push(`<span class="chip bad">camera: ${jaws.age_s == null ? 'no image' : 'jaws not found'}</span>`);
+  }
+  $('jawsReadout_' + n).innerHTML = chips.join('');
+  const homing = jaws.homing || {};
+  const line = $('jawsHoming_' + n);
+  line.textContent = homing.state && homing.state !== 'idle' ? `Camera homing ${homing.state}: ${homing.message || ''}`
+    : homing.available ? '' : 'Camera homing needs the NanoBee bridge.';
+  line.className = 'jaws-homing ' + (homing.state || '');
+  const button = $('jawsHome_' + n);
+  if (button) {
+    const running = jawsHomingRunning();
+    button.textContent = running ? 'Abort camera homing' : 'Home (camera)';
+    button.setAttribute('aria-pressed', String(running));
+    button.disabled = !connected || jawsPending || (!running && (!homing.available || armed === false || camera == null));
+  }
+}
+
+function renderJawsOverlay() {
+  const target = $('cameraViews').hidden ? 'camera_1' : 'cam';
+  $('jawsToggle').hidden = !jaws?.node;
+  $('jawsToggle').textContent = 'Jaw edges: ' + (jawsOverlayOn ? 'on' : 'off');
+  $('jawsToggle').setAttribute('aria-pressed', String(jawsOverlayOn));
+  for (const id of ['cam', 'camera_1']) {
+    const svg = $(id + '_jaws'), labels = $(id + '_jawsLabels');
+    if (!svg || !labels) continue;
+    const size = jaws?.image;
+    const show = id === target && jawsOverlayOn && !!jaws?.node && !$(id)?.hidden && !visionShown()
+      && Array.isArray(size) && size[0] > 0 && size[1] > 0;
+    // SVGElement has no `hidden` property, so toggle it through inline style.
+    svg.style.display = show ? 'block' : 'none';
+    labels.hidden = !show;
+    if (!show) continue;
+    const [w, h] = size;
+    const edges = jaws.edges || [];
+    svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
+    svg.setAttribute('class', 'jaws-overlay' + (jaws.closed ? ' closed' : ''));
+    let html = '', label = '';
+    // Segmentation underneath (jaws red, object green), so the jaw edges stay visible on top.
+    const points = (flat) => flat.reduce((out, v, i) => out + (i % 2 ? `,${v}` : `${i ? ' ' : ''}${v}`), '');
+    const segments = jaws.segments || {};
+    for (const [name, polygons] of [['jaws', segments.jaws], ['object', segments.object]]) {
+      if (!Array.isArray(polygons)) continue;
+      for (const flat of polygons) {
+        if (Array.isArray(flat) && flat.length >= 6 && flat.every(Number.isFinite)) {
+          html += `<polygon class="seg ${name}" points="${points(flat)}"/>`;
+        }
+      }
+    }
+    const object = jaws.object;
+    if (object && Array.isArray(object.box)) {
+      const [x0, y0, x1, y1] = object.box;
+      const held = object.held ? ' held' : '';
+      if (!Array.isArray(segments.object) || !segments.object.length) {
+        html += `<rect class="object${held}" x="${x0}" y="${y0}" width="${x1 - x0}" height="${y1 - y0}" rx="${w * 0.012}"/>`;
+      }
+      const x = Math.min(88, Math.max(12, 50 * (x0 + x1) / w));
+      label += `<span class="object${held}" style="left:${x.toFixed(2)}%;top:${Math.max(9, 100 * y0 / h).toFixed(2)}%">`
+        + `${String(object.label).replace(/[^\w -]/g, '')}${object.held ? ' · held' : ''}</span>`;
+    }
+    if (edges.length) {
+      const left = edges.map(([y, l]) => `${l},${y}`);
+      const right = edges.map(([y, , r]) => `${r},${y}`);
+      if (!object) html += `<polygon class="gap" points="${[...left, ...right.slice().reverse()].join(' ')}"/>`;
+      html += `<polyline class="edge left" points="${left.join(' ')}"/><polyline class="edge right" points="${right.join(' ')}"/>`;
+      if (jaws.ok) {
+        const [y, l, r] = edges[Math.floor(edges.length / 2)];
+        const tick = h * 0.025;
+        html += `<line class="span" x1="${l}" y1="${y}" x2="${r}" y2="${y}"/>`
+          + `<line class="span" x1="${l}" y1="${y - tick}" x2="${l}" y2="${y + tick}"/>`
+          + `<line class="span" x1="${r}" y1="${y - tick}" x2="${r}" y2="${y + tick}"/>`;
+        const x = Math.min(80, Math.max(20, 50 * (l + r) / w));
+        label += `<span class="measure" style="left:${x.toFixed(2)}%;top:${(100 * (y + tick) / h).toFixed(2)}%">`
+          + `${jaws.gap_px.toFixed(1)} px · ${fmtAngle(jaws.jaw_deg)}</span>`;
+      }
+    }
+    if (jaws.ok && jaws.source === 'template') {
+      label += '<span class="shape" title="The gap is hidden (e.g. by a gripped object): jaws located by their learned shape">by jaw shape</span>';
+    } else if (jaws.ok && jaws.source === 'hold') {
+      label += '<span class="shape" title="The gap is hidden and the gripper motor has not moved: jaws kept where they were last seen">jaws held</span>';
+    }
+    svg.innerHTML = html;
+    const badge = jawsHomingRunning() ? '<span class="badge homing">CAMERA HOMING…</span>'
+      : !jaws.ok ? '<span class="badge lost">JAWS NOT FOUND</span>'
+      : jaws.closed ? '<span class="badge closed">● CLOSED</span>'
+      : `<span class="badge">JAWS ${fmtAngle(jaws.jaw_deg)}</span>`;
+    labels.innerHTML = badge + label;
+  }
+}
+
+function renderJaws(state) {
+  jaws = state?.node ? state : null;
+  renderJawsGauge();
+  renderJawsOverlay();
+  renderGrip();
+}
+
+let gripPending = false;
+function renderGrip() {
+  const button = $('gripToggle'), status = $('gripStatus');
+  const grip = jaws?.grip;
+  button.hidden = !grip;
+  status.hidden = !grip;
+  if (!grip) return;
+  const on = !!grip.enabled;
+  button.textContent = 'Grip object: ' + (on ? 'on' : 'off');
+  button.setAttribute('aria-pressed', String(on));
+  button.disabled = !connected || gripPending || (!on && (armed === false || jawsHomingRunning()));
+  status.textContent = on ? `${grip.state}: ${grip.message || ''}` : '';
+  status.className = 'hint ' + (on ? (grip.state === 'holding' ? 'ok' : '') : 'muted');
+}
+
+async function toggleGrip() {
+  if (!jaws?.grip || gripPending) return;
+  const enable = !jaws.grip.enabled;
+  if (enable) stopJog();
+  gripPending = true;
+  renderGrip();
+  try {
+    await post('/api/jaws/grip', {enable});
+    await poll();
+  } finally {
+    gripPending = false;
+    renderGrip();
+  }
+}
+
+function toggleJawsOverlay() {
+  jawsOverlayOn = !jawsOverlayOn;
+  renderJawsOverlay();
+}
+
+async function jawsHome() {
+  const n = jawsJoint();
+  if (!n || jawsPending) return;
+  const running = jawsHomingRunning();
+  if (!running && !confirm(`Camera homing of ${n}: the gripper opens to 30°, then closes step by step until the wrist camera sees the jaws touch, and sets that as the new 0. Keep the jaws empty. Continue?`)) return;
+  if (!running) stopJog();
+  jawsPending = true;
+  renderJawsGauge();
+  try {
+    await post(running ? '/api/jaws/abort' : '/api/jaws/home', {});
+    await poll();
+  } finally {
+    jawsPending = false;
+    renderJawsGauge();
   }
 }
 
@@ -1276,7 +1590,8 @@ function updatePlanButtons() {
     const homeButton = $('homeButton_' + name);
     if (homeButton) {
       homeButton.disabled = stopped || !connected || executionPending;
-      homeButton.title = stopped ? 'The arm is stopped; press START first' : `Home ${name} on its endstop`;
+      homeButton.title = stopped ? 'The arm is stopped; press START first'
+        : homingMode(name) === 'sensorless' ? `Home ${name} against its hard stop` : `Home ${name} on its endstop`;
     }
   }
 }
@@ -1769,7 +2084,10 @@ function homingMode(n) {
 function home(joint) {
   if (isStopped()) return;
   const mode = homingMode(joint);
-  if (confirm(`Home ${joint}${mode ? ` (${mode})` : ''}? It moves slowly until it finds its endstop. Keep a hand on STOP.`)) {
+  const how = mode === 'sensorless'
+    ? 'It moves slowly into its mechanical hard stop (no endstop).'
+    : 'It moves slowly until it finds its endstop.';
+  if (confirm(`Home ${joint}${mode ? ` (${mode})` : ''}? ${how} Keep a hand on STOP.`)) {
     stopJog();
     post('/api/home', {joint});
   }
@@ -1783,14 +2101,19 @@ function setZero(joint) {
 }
 
 // One button per joint: endstop homing (named after its mode) or, without homing, manual zero.
+// The gripper also gets camera homing (close until the camera sees the jaws touch).
 function homeCell(n) {
+  const jaws = n === jawsJoint()
+    ? `<button id="jawsHome_${n}" aria-pressed="false" disabled onclick="jawsHome()" title="Close until the wrist camera sees the jaws touch, then set 0 there">Home (camera)</button>` : '';
+  let main = '';
   if (config.home_joints.includes(n)) {
     const mode = homingMode(n);
-    return `<td><button id="homeButton_${n}" aria-label="Home ${n}" onclick="home('${n}')">${mode ? 'Home ' + mode : 'Home'}</button></td>`;
+    main = `<button id="homeButton_${n}" aria-label="Home ${n}" onclick="home('${n}')">${mode ? 'Home ' + mode : 'Home'}</button>`;
+  } else if (config.set_zero_available) {
+    main = `<button aria-label="Set ${n} current position to 0" title="Manual home: the current position becomes 0°" onclick="setZero('${n}')">Current position is 0</button>`;
   }
-  if (config.set_zero_available)
-    return `<td><button aria-label="Set ${n} current position to 0" title="Manual home: the current position becomes 0°" onclick="setZero('${n}')">Current position is 0</button></td>`;
-  return '<td>—</td>';
+  if (!main && !jaws) return '<td>—</td>';
+  return jaws ? `<td><div class="home-stack">${main}${jaws}</div></td>` : `<td>${main}</td>`;
 }
 
 function loadTcpEditor(tcp) {
@@ -1884,12 +2207,12 @@ async function deleteTcp() {
 
 function buildRows(names) {
   const key = JSON.stringify([names, config.home_joints, config.set_zero_available, config.joint_limits_deg, config.direct_motion_available, config.jog_available, motorsColumn(), endstopColumn(), homingColumn(), config.endstops,
-    names.map(homingMode), names.map(jogMaxSpeed)]);
+    names.map(homingMode), names.map(jogMaxSpeed), jawsJoint()]);
   if (key === rowsBuilt) return;
   const previous = Object.fromEntries(names.map(n => [n, $('target_' + n)?.value || '']));
   if (rowsBuilt) invalidatePlan('Robot configuration changed; check targets and preview again.');
   rowsBuilt = key;
-  const homeColumn = config.home_joints.length > 0 || config.set_zero_available === true;
+  const homeColumn = config.home_joints.length > 0 || config.set_zero_available === true || !!jawsJoint();
   $('homeHeading').hidden = !homeColumn;
   $('motorHeading').hidden = !motorsColumn();
   $('endstopHeading').hidden = !endstopColumn();
@@ -1900,8 +2223,9 @@ function buildRows(names) {
   const homingCell = n => homingColumn() ? `<td><span class="lamp" id="homed_${n}">–</span></td>` : '';
   $('joints').innerHTML = names.map(n => `
     <tr><th scope="row">${n}</th>${motorsColumn() ? `<td><span class="lamp" id="motor_${n}">–</span></td>` : ''}${endstopCell(n)}${homingCell(n)}<td class="num" id="pos_${n}">–</td>
-      <td><div class="bar"><div class="mid"></div><div class="dot none" id="dot_${n}"></div></div>
-          <div class="scale"><span id="scale_${n}"></span><span id="scaleZero_${n}"></span><span id="scaleMax_${n}"></span></div></td>
+      <td><div class="bar"><div class="mid"></div>${n === jawsJoint() ? `<div class="camdelta" id="camdelta_${n}" hidden></div><div class="dot cam none" id="camdot_${n}"></div>` : ''}<div class="dot none" id="dot_${n}"></div></div>
+          <div class="scale"><span id="scale_${n}"></span><span id="scaleZero_${n}"></span><span id="scaleMax_${n}"></span></div>${n === jawsJoint() ? `
+          <div class="jaws-readout" id="jawsReadout_${n}" aria-live="polite"></div><div class="jaws-homing" id="jawsHoming_${n}"></div>` : ''}</td>
       <td class="jog-cell" title="100 % jog = ${jogMaxSpeed(n).toFixed(1)} °/s"><button class="jog" id="jogMinus_${n}" ${!jogAvailable() ? 'disabled' : ''} aria-label="Jog ${n} negative" onpointerdown="startJog('${n}',-1)" onkeydown="if(!event.repeat && (event.key===' ' || event.key==='Enter')) { event.preventDefault(); startJog('${n}',-1); }">−</button>
           <button class="jog" id="jogPlus_${n}" ${!jogAvailable() ? 'disabled' : ''} aria-label="Jog ${n} positive" onpointerdown="startJog('${n}',1)" onkeydown="if(!event.repeat && (event.key===' ' || event.key==='Enter')) { event.preventDefault(); startJog('${n}',1); }">+</button></td>
       <td><input class="target-input" aria-label="${n} target angle in degrees" type="number" step="any" min="${config.joint_limits_deg[n][0]}" max="${config.joint_limits_deg[n][1]}" id="target_${n}" oninput="planChanged()"></td>
@@ -2123,6 +2447,8 @@ async function poll() {
     latestJointsAge = s.joints_age;
     latestJointsReceived = Date.now();
     const numbered = Array.isArray(s.cameras);
+    renderVision(s.vision);
+    jaws = s.jaws?.node ? s.jaws : null;
     $('cameraViews').hidden = numbered;
     $('cameras').hidden = !numbered;
     $('cameraEmpty').hidden = !numbered || s.cameras.length > 0;
@@ -2150,6 +2476,7 @@ async function poll() {
     if (!config.simulation && !(armed === false && Date.now() < startGuardUntil))
       armed = typeof armedValue === 'boolean' ? armedValue : null;
     buildRows(names);
+    renderJaws(s.jaws);
     renderMotors(s.status);
     renderEndstops(s.status);
     renderHoming(s.status);

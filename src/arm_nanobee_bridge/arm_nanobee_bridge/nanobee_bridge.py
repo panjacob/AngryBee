@@ -28,6 +28,9 @@ Topics:
   sub  joint_trajectory    trajectory_msgs/JointTrajectory  timed points (firmware T segments)
   sub  jog                 sensor_msgs/JointState  velocity [rad/s] per joint; keep publishing,
                                                    motion stops after jog_timeout without messages
+  sub  ~/set_position      sensor_msgs/JointState  calibration: the named joints' current positions
+                                                   become these [rad] (firmware Z, no motion, Idle
+                                                   only); result on ~/homing_status
 Actions:
   /arm_controller/follow_joint_trajectory  control_msgs/FollowJointTrajectory (MoveIt)
 Services:
@@ -87,6 +90,8 @@ MAX_START_DELAY = 0.5
 QUEUE_FULL_RETRY = 0.02
 # The board parses an uploaded config and writes it to flash before answering.
 CONFIG_TIMEOUT = 5.0
+# SETTINGS? reads before giving up: the long dump can lose bytes on the serial link (usbipd).
+SETTINGS_ATTEMPTS = 6
 
 
 class SerialTransport:
@@ -235,6 +240,7 @@ class NanoBeeBridge(Node):
         self.create_subscription(JointState, 'joint_command', self._on_joint_command, 10)
         self.create_subscription(JointTrajectory, 'joint_trajectory', self._on_trajectory, 10)
         self.create_subscription(JointState, 'jog', self._on_jog, 10)
+        self.create_subscription(JointState, '~/set_position', self._on_set_position, 10)
         self.create_service(Trigger, '~/home', lambda req, res: self._on_home(None, res))
         # One service per joint; _on_home checks the board's current homing mode, so a pushed
         # config takes effect without restarting the bridge.
@@ -291,8 +297,20 @@ class NanoBeeBridge(Node):
             raise CommandError(f'enabling the motors failed: {reply}')
         self.get_logger().info('Motors enabled on start (enable_on_start)')
 
+    def _read_settings(self):
+        for attempt in range(1, SETTINGS_ATTEMPTS + 1):
+            try:
+                return parse_settings(self._command('SETTINGS?', block=True))
+            except ProtocolError as exc:
+                if attempt == SETTINGS_ATTEMPTS:
+                    raise
+                self.get_logger().warn(
+                    f'Board settings unreadable (attempt {attempt}/{SETTINGS_ATTEMPTS}), '
+                    f'reading again: {exc}')
+                time.sleep(0.2)
+
     def _load_settings(self):
-        settings = parse_settings(self._command('SETTINGS?', block=True))
+        settings = self._read_settings()
         self._settings = settings
         spd = ', '.join(f'{v:g}' for v in settings.steps_per_deg)
         self.get_logger().info(
@@ -807,6 +825,42 @@ class NanoBeeBridge(Node):
         self._report(f'{name}: position set to 0 (manual home)')
         res.success, res.message = True, f'{name} position set to 0'
         return res
+
+    def _on_set_position(self, msg):
+        """Calibration (e.g. camera homing of the gripper): current positions become msg values."""
+        values = {}
+        for name, value in zip(msg.name, msg.position):
+            j = self._index.get(name)
+            if j is None or not math.isfinite(value):
+                self.get_logger().warning(f'set_position: "{name}" ignored (unknown joint or not finite)')
+                continue
+            values[j] = value
+        if not values or len(msg.position) != len(msg.name):
+            self.get_logger().warning('set_position requires one finite position per known joint')
+            return
+        with self._arb_lock:
+            reason = None
+            if self._trajectory_active:
+                reason = 'a trajectory goal is active'
+            elif self._jogging or self._streaming:
+                reason = 'stop jogging / streaming first'
+            else:
+                status = self._wait_status(self._status_timeout)
+                if status is None or status['state'] != 'Idle':
+                    reason = 'the board must be Idle'
+            if reason is None:
+                steps = list(status['steps'][:NUM_JOINTS])
+                for j, value in values.items():
+                    steps[j] = self._settings.to_steps(j, value)
+                ok, reply = self._send('Z ' + format_steps(steps))
+                self._last_cmd_steps = None
+                if not ok:
+                    reason = f'board refused: {reply}'
+        names = ', '.join(f'{self._joints[j]} = {math.degrees(v):.2f} deg' for j, v in values.items())
+        if reason:
+            self._report(f'set position {names} refused: {reason}', error=True)
+        else:
+            self._report(f'position set: {names}')
 
     def _on_reload_settings(self, _req, res):
         try:

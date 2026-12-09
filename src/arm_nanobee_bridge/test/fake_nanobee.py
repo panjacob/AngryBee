@@ -147,6 +147,7 @@ class FakeNanoBee:
         self.replies = {}       # command letter -> forced reply
         self.config_lines = None  # lines of a CONFIG upload while receiving
         self.config_yaml = None   # last completed CONFIG upload
+        self.corrupt_settings = 0  # number of next SETTINGS? dumps sent with dropped bytes
 
     def _emit(self, text):
         self.out.append(text.encode() + b'\n')
@@ -203,7 +204,11 @@ class FakeNanoBee:
         if word == 'VER':
             return 'NanoBee 2 joints=5'
         if word == 'SETTINGS?':
-            for text in SETTINGS_YAML.format(blend='true' if self.blend else 'false').splitlines():
+            dump = SETTINGS_YAML.format(blend='true' if self.blend else 'false')
+            if self.corrupt_settings:
+                self.corrupt_settings -= 1
+                dump = dump.replace('homing:\n  enabled: true\n  speed: 16', 'homin')
+            for text in dump.splitlines():
                 self._emit(text)
             return 'END'
         if word in ('T', 'M'):

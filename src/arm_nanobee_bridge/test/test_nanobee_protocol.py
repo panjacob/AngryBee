@@ -71,6 +71,11 @@ def test_parse_settings_per_joint_missing_key():
         parse_settings(text)
 
 
+def test_parse_settings_sensorless_homing():
+    text = SETTINGS_YAML.format(blend='true').replace('homing: center', 'homing: sensorless', 1)
+    assert parse_settings(text).homing[0] == 'sensorless'
+
+
 @pytest.mark.parametrize('text', [
     '', 'joints: 3', 'joints:\n  steps_per_deg: [1, 2]\n', ': :',
     'joints:\n  joint1:\n    steps_per_deg: 1\n'])

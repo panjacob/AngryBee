@@ -6,6 +6,14 @@ GET  /camera.mjpg   live MJPEG stream of camera/image_raw/compressed
 GET  /camera.jpg    latest camera frame
 GET  /camera2.mjpg  live MJPEG stream of camera2/image_raw/compressed (phone)
 GET  /camera2.jpg   latest phone camera frame
+GET  /vision.mjpg   gripper segmentation overlay of camera 1 (arm_vision grasp node)
+GET  /vision.jpg    latest segmentation frame
+POST /api/vision    {"enable": true|false}       switch the grasp node's segmentation on / off
+POST /api/jaws/home {}                           camera homing of the gripper (arm_vision gripper_jaws):
+                                                 close until the jaws touch in camera 1, set 0 there
+POST /api/jaws/abort {}                          stop camera homing
+POST /api/jaws/grip {"enable": true|false}       Grip object: close the gripper on an object seen
+                                                 between the jaws (stop at contact), open when empty
 POST /api/recording/start {"task": "..."}       start a timestamped observation episode
 POST /api/recording/stop {}                    finalize the episode (does not stop motion)
 POST /api/jog       {"joint1": deg_per_s, ...}   velocity jog (send repeatedly, ~10 Hz)
@@ -324,6 +332,27 @@ class WebViewer(Node):
                 f'{name}_topic', f'{name}/image_raw/compressed').value
                       for name in ('camera', 'camera2')}
         self.cameras = {name: CameraFrames() for name in topics}
+        # Gripper segmentation overlay from arm_vision's grasp node (not recorded).
+        self.vision = CameraFrames()
+        self._vision_status = {}
+        self._vision_status_stamp = None
+        self.create_subscription(
+            CompressedImage,
+            self.declare_parameter('vision_image_topic', '/vision/annotated/compressed').value,
+            self.vision.update, qos_profile_sensor_data)
+        self.create_subscription(
+            String, self.declare_parameter('vision_status_topic', '/vision/status').value,
+            self._on_vision_status, 10)
+        self._vision_enable_client = self.create_client(
+            SetBool, self.declare_parameter('vision_enable_service', '/grasp/enable').value)
+        # Gripper jaw edges / camera homing from arm_vision's gripper_jaws node.
+        self._jaws_state = {}
+        self._jaws_stamp = None
+        jaws_ns = self.declare_parameter('jaws_ns', '/gripper_jaws').value.rstrip('/')
+        self.create_subscription(String, f'{jaws_ns}/state', self._on_jaws_state, 10)
+        self._jaws_clients = {name: self.create_client(Trigger, f'{jaws_ns}/{name}')
+                              for name in ('home', 'abort')}
+        self._jaws_grip_client = self.create_client(SetBool, f'{jaws_ns}/grip')
         recording_topics = {**topics, 'joints': 'joint_states',
                             'actions': ['jog', 'joint_command', 'joint_trajectory']}
         if self.require_scene_ready:
@@ -404,6 +433,80 @@ class WebViewer(Node):
         frames.update(msg)
         self.recorder.update_camera(name, msg)
 
+    def _on_vision_status(self, msg):
+        try:
+            status = json.loads(msg.data)
+        except ValueError:
+            return
+        if isinstance(status, dict):
+            self._vision_status, self._vision_status_stamp = status, time.monotonic()
+
+    def vision_snapshot(self):
+        stamp = self._vision_status_stamp
+        status = self._vision_status
+        running = stamp is not None and time.monotonic() - stamp < CAMERA_STALE_S
+        return {**self.vision.status(), 'node': running,
+                **({key: status.get(key) for key in (
+                    'enabled', 'detector', 'state', 'message', 'busy', 'target', 'jaw_gap_px')}
+                   if running else {})}
+
+    def set_vision(self, body, timeout=5.0):
+        enable = body.get('enable') if isinstance(body, dict) else None
+        if not isinstance(enable, bool):
+            return False, 'vision requires {"enable": true|false}'
+        client = self._vision_enable_client
+        if not client.service_is_ready():
+            return False, ('Grasp node not running; launch with grasp:=true '
+                           f'({client.srv_name} not available).')
+        res = self._wait_future(client.call_async(SetBool.Request(data=enable)), timeout)
+        if res is None:
+            return False, 'timeout waiting for the grasp node'
+        return bool(res.success), res.message
+
+    def _on_jaws_state(self, msg):
+        try:
+            state = json.loads(msg.data)
+        except ValueError:
+            return
+        if isinstance(state, dict):
+            self._jaws_state, self._jaws_stamp = state, time.monotonic()
+
+    def jaws_snapshot(self):
+        """Latest gripper_jaws state (edges, gap, camera / motor deg, homing) or {'node': False}."""
+        stamp = getattr(self, '_jaws_stamp', None)
+        if stamp is None or time.monotonic() - stamp >= CAMERA_STALE_S:
+            return {'node': False}
+        return {**self._jaws_state, 'node': True}
+
+    def jaws_call(self, name, timeout=5.0):
+        if name == 'home' and self.stopped():
+            return False, STOPPED_MESSAGE
+        client = self._jaws_clients[name]
+        if not client.service_is_ready():
+            return False, f'gripper_jaws node not running ({client.srv_name} not available)'
+        if name == 'home':
+            self._invalidate_plan()
+        res = self._wait_future(client.call_async(Trigger.Request()), timeout)
+        if res is None:
+            return False, 'timeout waiting for the gripper_jaws node'
+        return bool(res.success), res.message
+
+    def jaws_grip(self, body):
+        enable = body.get('enable')
+        if not isinstance(enable, bool):
+            raise ValueError('enable must be true or false')
+        if enable and self.stopped():
+            return False, STOPPED_MESSAGE
+        client = self._jaws_grip_client
+        if not client.service_is_ready():
+            return False, f'gripper_jaws node not running ({client.srv_name} not available)'
+        if enable:
+            self._invalidate_plan()
+        res = self._wait_future(client.call_async(SetBool.Request(data=enable)), 5.0)
+        if res is None:
+            return False, 'timeout waiting for the gripper_jaws node'
+        return bool(res.success), res.message
+
     def _record_status(self, key, value):
         self.store.update_status(key, value)
         self.recorder.action('controller_status', {'name': key, 'value': value})
@@ -429,6 +532,11 @@ class WebViewer(Node):
             return [n for n in self.joint_limits if settings.get(n, {}).get('homing', 'none') != 'none']
         return list(getattr(self, 'home_joints', []))
 
+    def endstop_joints(self, home_joints):
+        """Home joints that use a switch; sensorless joints have no endstop lamp."""
+        settings = getattr(self, 'joint_settings', {})
+        return [n for n in home_joints if settings.get(n, {}).get('homing') != 'sensorless']
+
     def jog_limit(self, joint):
         """deg/s for 100 % jog: the board's joints.max_speed when known, else max_jog_speed."""
         settings = getattr(self, 'joint_settings', {}).get(joint)
@@ -442,7 +550,7 @@ class WebViewer(Node):
         return {
             'home_joints': home_joints,
             'set_zero_available': self.set_zero_available,
-            'endstops': home_joints,
+            'endstops': self.endstop_joints(home_joints),
             'joint_settings': getattr(self, 'joint_settings', {}),
             'max_jog_speed': self.max_jog_speed,
             'simulation': self.simulation,
@@ -1219,6 +1327,9 @@ class WebViewer(Node):
         try:
             if handle is not None:
                 handle.cancel_goal_async()
+            grip = getattr(self, '_jaws_grip_client', None)
+            if grip is not None and grip.service_is_ready():
+                grip.call_async(SetBool.Request(data=False))     # Grip object off as well
             result = self.call('stop')
         finally:
             with self._plan_state_lock:
@@ -1404,13 +1515,15 @@ def make_handler(node, page_path):
                     snap.update({name: frames.status() for name, frames in node.cameras.items()})
                 snap['gamepad_settings'] = node.gamepad_settings.snapshot()
                 snap['recording'] = node.recorder.snapshot()
+                snap['vision'] = node.vision_snapshot()
+                snap['jaws'] = node.jaws_snapshot()
                 self._send(200, json.dumps(snap))
             elif path == '/api/board_config':
                 ok, message, extra = node.board_config()
                 self._send(200 if ok else 400, json.dumps({'ok': ok, 'message': message, **extra}))
             else:
                 name, _, extension = path.removeprefix('/').rpartition('.')
-                frames = node.cameras.get(name)
+                frames = node.vision if name == 'vision' else node.cameras.get(name)
                 if frames is None or extension not in ('mjpg', 'jpg'):
                     self._send(404, '{"error": "not found"}')
                 elif extension == 'mjpg':
@@ -1455,7 +1568,8 @@ def make_handler(node, page_path):
             motion = self.path in (
                 '/api/jog', '/api/goto', '/api/execute', '/api/joy', '/api/home',
                 '/api/set_zero', '/api/stop', '/api/unlock', '/api/motors',
-                '/api/tcp/step', '/api/tcp/jog', '/api/gripper', '/api/grip_force')
+                '/api/tcp/step', '/api/tcp/jog', '/api/gripper', '/api/grip_force',
+                '/api/jaws/home', '/api/jaws/abort', '/api/jaws/grip')
             try:
                 length = int(self.headers.get('Content-Length') or 0)
                 body = json.loads(self.rfile.read(length) or b'{}')
@@ -1538,6 +1652,14 @@ def make_handler(node, page_path):
                 return node.call('unlock')
             if path == '/api/motors':
                 return node.motors(body)
+            if path == '/api/vision':
+                return node.set_vision(body)
+            if path == '/api/jaws/home':
+                return node.jaws_call('home')
+            if path == '/api/jaws/abort':
+                return node.jaws_call('abort')
+            if path == '/api/jaws/grip':
+                return node.jaws_grip(body)
             if path == '/api/board_config':
                 return node.push_board_config(body)
             return False, 'unknown endpoint'

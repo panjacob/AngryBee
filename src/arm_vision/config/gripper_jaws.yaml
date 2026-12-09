@@ -1,0 +1,33 @@
+# Gripper jaw edges in the wrist camera (arm_vision jaw_edges.py), learned from the
+# recording "Full move 0 to 100" (20261209T195652_971785Z_d4c876a8)
+# with: ros2 run arm_vision learn_gripper_jaws <recording dir> [-o this file]
+# jaw_deg = gap_px / px_per_deg (0 = jaws touch). See learned: for what the recording showed.
+image_size: [320, 240]
+rows: [0.4042, 0.8542]
+row_step: 2
+center: [0.42181, 0.0288]
+search: 0.02
+span: 0.35
+threshold: 0.25
+min_contrast: 40.0
+min_valid: 0.5
+px_per_deg: 1.518
+closed_px: 0.8
+joint: joint4
+templates: gripper_jaws_templates.npz
+learned:
+  recording: 20261209T195652_971785Z_d4c876a8
+  task: Full move 0 to 100
+  joint: joint4
+  frames: 259
+  joint_range_deg: [0.1, 99.9]
+  gap_at_open_px: 137.31
+  opening_px_per_deg: 1.56
+  opening_touch_deg: 11.28
+  closing_px_per_deg: 1.476
+  closing_touch_deg: -9.73
+  reversal_dead_zone_deg: 21.01
+  gap_closed_at_start_px: 0.0
+  gap_after_closing_px: 5.31
+  closing_deficit_deg: 3.5
+  touch_after_closing_deg: -3.4

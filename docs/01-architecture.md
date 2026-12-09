@@ -35,7 +35,7 @@ only what a stepper-based arm needs at the low level:
 * **timed segments** (`T p0..p4 dt_ms`) that blend without stopping (`motion.blend`), so a
   ROS trajectory is followed point by point with its timing,
 * velocity jog with a watchdog (`J`), smooth stop (`S`) and instant halt (`!`),
-* homing (`none` / `edge` / `center` per joint), soft limits per joint,
+* homing (`none` / `edge` / `center` / `sensorless` per joint), soft limits per joint,
 * a USB serial line protocol (used by ROS) and a Wi-Fi web page for setup and testing.
 
 Firmware positions are **motor steps** per joint; `joints.jointN.steps_per_deg` in the board's
@@ -75,7 +75,7 @@ NanoBee knows nothing about arm kinematics – ROS 2 does all of that (URDF, IK,
 | joint1 | base yaw | J0 | X | GPIO 33 (X-MIN), `center` homing |
 | joint2 | shoulder pitch | J1 | Y | GPIO 32 (Y-MIN), not used yet |
 | joint3 | elbow pitch | J2 | Z | GPIO 22 (Z-MIN), not used yet |
-| joint4 | wrist pitch | J3 | E0 | none |
+| joint4 | wrist pitch | J3 | E0 | none (`sensorless` homing into the hard stop) |
 | joint5 | wrist roll | J4 | E1 | none |
 | gripper | open/close | RC servo (`G us`) or separate MCU | servo header, GPIO 2 | – |
 

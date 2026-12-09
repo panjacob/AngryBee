@@ -92,7 +92,7 @@ for(let j=0;j<N;j++){
     b.onpointerup=b.onpointercancel=()=>jog(j,0);
     b.oncontextmenu=e=>e.preventDefault();c.appendChild(b)});
   const ti=document.createElement('input');ti.id='t'+j;ti.value='0';tr.insertCell().appendChild(ti);
-  if(j<3){const h=mk('Home','g');h.onclick=()=>cmd('H '+j);tr.insertCell().appendChild(h)}
+  {const h=mk('Home','g');h.onclick=()=>cmd('H '+j);tr.insertCell().appendChild(h)}
 }
 window.onblur=()=>{if(jt){jv.fill(0);sendJog();clearInterval(jt);jt=null}};
 poll();loadCfg();

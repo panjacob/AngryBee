@@ -23,11 +23,17 @@ joints:
   #   dir_invert      flip the direction
   #   idle_disable    driver off after motion.idle_timeout_ms at rest (cooler, saves power); only for
   #                   joints that hold their pose unpowered - a pushed joint loses its position
-  #   homing          none | edge | center (edge/center need an endstop: joint1..joint3)
-  #   homing_dir      direction of the first approach to the switch (-1 / 1)
-  #   home_offset_deg angle assigned to the home reference (switch / switch middle)
+  #   homing          none | edge | center | sensorless (edge/center need an endstop: joint1..joint4;
+  #                   sensorless works on any joint: it drives into the mechanical hard stop, no switch)
+  #   homing_dir      direction of the first approach to the switch / hard stop (-1 / 1)
+  #   home_offset_deg angle assigned to the home reference (switch / switch middle / hard stop)
   #   homing_speed    optional, steps/s seek speed for this joint (slow touch = / 5), 0 = homing.speed
   #   homing_max_travel optional, degrees to search before giving up, 0 = homing.max_travel
+  #   sensorless_speed  sensorless only, steps/s into the hard stop, 0 = homing speed / 5. Keep it slow
+  #                     (and the driver current low) so hitting the stop does not damage the joint
+  #   sensorless_travel sensorless only, degrees driven toward the stop, 0 = homing_max_travel. Must be
+  #                     longer than the way from any pose to the stop (full range + a few degrees);
+  #                     the rest is spent skipping steps against the stop
   #   min_deg/max_deg soft limits (URDF limits + 5 deg)
   joint1:                # base yaw
     steps_per_deg: 284.4448
@@ -67,25 +73,29 @@ joints:
     min_deg: -90
     max_deg: 90
   joint4:                # wrist pitch
-    steps_per_deg: 48
-    max_speed: 6400
-    max_accel: 53333
-    dir_invert: false
+    steps_per_deg: 10
+    max_speed: 640
+    max_accel: 5333
+    dir_invert: true
     idle_disable: true
-    homing: none
-    homing_dir: -1
-    home_offset_deg: 0
-    min_deg: -360
-    max_deg: 360
+    homing: none      # no switch: drives into the mechanical hard stop (MT_DET input unused)
+    homing_dir: -1          # direction of the hard stop; flip to 1 if it should home the other way
+    home_offset_deg: -100   # angle of the joint resting on the stop; measure and adjust
+    sensorless_speed: 300   # steps/s = 5 deg/s into the stop (slow and gentle)
+    sensorless_travel: 220  # degrees driven toward the stop: full range (~200) + 20 margin, ~44 s max
+    min_deg: 0
+    max_deg: 100
   joint5:                # wrist roll
     steps_per_deg: 8.8889
     max_speed: 6400
     max_accel: 53333
     dir_invert: false
     idle_disable: true
-    homing: none
+    homing: none            # sensorless: set homing_dir, home_offset_deg and sensorless_* below
     homing_dir: -1
     home_offset_deg: 0
+    sensorless_speed: 0     # e.g. 45 = 5 deg/s into the stop
+    sensorless_travel: 0    # e.g. 380 = full range (370 deg) + 10 deg
     min_deg: -185
     max_deg: 185
 homing:
