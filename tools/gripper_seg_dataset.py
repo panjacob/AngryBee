@@ -198,7 +198,7 @@ def main(argv=None):
             sheet = np.vstack([np.hstack(previews[k:k + 4]) for k in range(0, len(previews), 4)])
             cv2.imwrite(os.path.join(args.out, 'previews', episode + '.jpg'), sheet)
         summary.append({'recording': episode, 'task': tasks[r], 'split': part,
-                        'labelled': len(labelled), 'with_object': 0, 'skipped': skipped,
+                        'labelled': len(labelled), 'skipped': skipped,
                         'px_per_deg': cal.px_per_deg})
         print(f'{episode} [{part}] "{tasks[r]}": {len(labelled)} frames, skipped {skipped}')
 

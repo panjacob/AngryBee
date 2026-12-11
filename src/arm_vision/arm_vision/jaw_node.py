@@ -1,9 +1,9 @@
 """gripper_jaws: wrist camera -> gripper jaw edges, jaw opening, camera homing of the gripper joint.
 
 The calibration (config/gripper_jaws.yaml) is learned from a recording of the gripper opening and
-closing: ``ros2 run arm_vision learn_gripper_jaws <recording dir>``. With the parameter seg_model
-(e.g. gripper_seg.pt, see docs/10-train-gripper-1.md) the jaws and the object are found by a
-trained segmentation model on the GPU instead; if it cannot be loaded the classical tracker is used.
+closing: ``ros2 run arm_vision learn_gripper_jaws <recording dir>``. With seg_model the jaws are
+found by a custom GPU model, and optional FastSAM weights segment an arbitrary object in the jaw
+corridor (docs/10-train-gripper-1.md). If the jaw model cannot load, the classical tracker is used.
 
   sub  <image_topic>            sensor_msgs/CompressedImage  wrist camera (camera 1)
   sub  /joint_states            sensor_msgs/JointState       motor position of the gripper joint
@@ -17,12 +17,16 @@ trained segmentation model on the GPU instead; if it cannot be loaded the classi
   uses <bridge_ns>/set_position, /joint_command, <bridge_ns>/set_zero_<joint>
 """
 
+import gc
 import json
 import math
 import os
 import threading
 import time
 from collections import deque
+from contextlib import suppress
+from pathlib import Path
+import sys
 
 import cv2
 import numpy as np
@@ -73,9 +77,16 @@ class GripperJaws(Node):
         self._grip_zeros = 0                     # zero-velocity jog messages still to send
         self._grip_stale_s = float(param('grip_stale_s', 0.5))
         self._tracker = JawTracker(self._cal, self._templates)
-        self._segmenter = self._load_segmenter(
+        self._segment_params = (
             param('seg_model', ''), param('seg_device', 'cuda:0'), float(param('seg_conf', 0.4)),
             param('fastsam_model', ''), float(param('fastsam_conf', 0.4)))
+        configured_python = str(param('seg_python', ''))
+        local_python = Path.cwd() / '.venv-vision' / 'Scripts' / 'python.exe'
+        self._segment_python = Path(configured_python).expanduser() if configured_python else (
+            local_python if local_python.is_file() else Path(sys.executable))
+        self._segmenter = None
+        self._segmenter_error = None
+        self._visual_segmentation = False
 
         self._lock = threading.Lock()
         self._cond = threading.Condition(self._lock)
@@ -108,16 +119,15 @@ class GripperJaws(Node):
         self.create_service(Trigger, '~/home', self._on_home, callback_group=other)
         self.create_service(Trigger, '~/abort', self._on_abort, callback_group=other)
         self.create_service(SetBool, '~/grip', self._on_grip, callback_group=grip)
+        self.create_service(SetBool, '~/segmentation', self._on_segmentation, callback_group=grip)
+        self.create_subscription(
+            String, '~/model_config', self._on_model_config, latched, callback_group=other)
         self.create_timer(1.0 / rate, self._publish, callback_group=other)
         self.create_timer(1.0 / float(param('grip_rate', 20.0)), self._grip_tick,
                           callback_group=grip)
-        if self._segmenter is not None and self._segmenter.fastsam_error:
-            self.get_logger().warning(f'FastSAM not loaded ({self._segmenter.fastsam_error}): '
-                                      'jaw model still active, objects will not be segmented')
         self.get_logger().info(
-            f'{self._joint} jaws from {self._image_topic}, {self._cal.px_per_deg:.3f} px/deg, '
-            f'detector: {"model" if self._segmenter else "classical"}, '
-            f'objects: {"FastSAM" if self._segmenter and self._segmenter.fastsam else "none"}')
+            f'{self._joint} jaws from {self._image_topic}, {self._cal.px_per_deg:.3f} px/deg; '
+            'segmentation model is loaded only while Grip mode is enabled')
 
     def _load_segmenter(self, path, device, conf, fastsam_path, fastsam_conf):
         """GripperSegmenter; relative model paths resolve next to the calibration."""
@@ -129,13 +139,37 @@ class GripperJaws(Node):
         if fastsam_path and not os.path.isabs(fastsam_path):
             fastsam_path = os.path.join(config_dir, fastsam_path)
         try:
-            from .gripper_seg import GripperSegmenter  # noqa: PLC0415 - needs torch
-            return GripperSegmenter(path, self._cal, device=device, conf=conf,
-                                    fastsam_path=fastsam_path, fastsam_conf=fastsam_conf)
-        except Exception as exc:  # noqa: BLE001 - missing torch / CUDA / file: fall back
-            self.get_logger().error(f'segmentation model {path} not loaded ({exc}): '
-                                    'using the classical jaw tracker')
+            from .gripper_seg_process import ProcessSegmenter  # noqa: PLC0415
+            return ProcessSegmenter(
+                self._segment_python, path,
+                self._cal_path or default_calibration_path(), device, conf,
+                fastsam_path, fastsam_conf)
+        except Exception as exc:  # noqa: BLE001 - missing worker / torch / CUDA / file
+            self._segmenter_error = str(exc)
+            self.get_logger().error(f'segmentation model {path} not loaded: {exc}')
             return None
+
+    def _enable_segmenter(self):
+        if self._segmenter is not None:
+            return True
+        if not self._segment_params[0]:
+            self._segmenter_error = 'Select a segmentation model in the Gripper Models section.'
+            return False
+        self._segmenter_error = None
+        self._segmenter = self._load_segmenter(*self._segment_params)
+        return self._segmenter is not None
+
+    def _unload_segmenter(self):
+        if self._grip_enabled or self._visual_segmentation:
+            return
+        if self._segmenter is not None:
+            self._segmenter.close()
+        self._segmenter = None
+        gc.collect()
+        with suppress(Exception):
+            import torch  # noqa: PLC0415 - optional dependency
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
 
     # ------------------------------------------------------------------ inputs
 
@@ -144,7 +178,13 @@ class GripperJaws(Node):
         if image is None:
             return
         if self._segmenter is not None:
-            result = self._segmenter.measure(image)
+            try:
+                result = self._segmenter.measure(image)
+            except Exception as exc:  # noqa: BLE001 - surface worker failure and stop safely
+                self._segmenter_error = str(exc)
+                self.get_logger().error(f'Segmentation worker failed: {exc}')
+                self._set_grip(False, f'off: Segmentation worker failed: {exc}')
+                return
         else:
             result = self._tracker.update(image, self._motor_deg)
         now = time.monotonic()
@@ -160,6 +200,25 @@ class GripperJaws(Node):
 
     def _on_armed(self, msg):
         self._armed = msg.data
+
+    def _on_model_config(self, message):
+        try:
+            config = json.loads(message.data)
+            if not isinstance(config, dict):
+                return
+            self._grip.fast = float(config.get('fast_speed_deg_s', self._grip.fast))
+            self._grip.slow = float(config.get('slow_speed_deg_s', self._grip.slow))
+            if self._grip_enabled:
+                self.get_logger().info('Segmentation speeds updated live')
+                return
+            self._segment_params = (
+                str(config.get('seg_model', self._segment_params[0])),
+                self._segment_params[1], self._segment_params[2],
+                str(config.get('fastsam_model', self._segment_params[3])),
+                self._segment_params[4])
+            self._segmenter_error = None
+        except (TypeError, ValueError, KeyError) as exc:
+            self.get_logger().warning(f'Ignoring invalid model_config: {exc}')
 
     # ------------------------------------------------------------------ state
 
@@ -183,6 +242,11 @@ class GripperJaws(Node):
             'closing_deficit_deg': (self._cal.learned or {}).get('closing_deficit_deg'),
             'templates': self._templates is not None,
             'detector': 'model' if self._segmenter else 'classical',
+            'object_detector': ('fastsam' if self._segmenter and self._segmenter.fastsam
+                                else 'none'),
+            'model_loaded': self._segmenter is not None,
+            'model_error': self._segmenter_error,
+            'visual_segmentation': self._visual_segmentation,
             'homing': {**homing, 'available': self._homing_available()},
             'grip': grip,
         })
@@ -230,6 +294,20 @@ class GripperJaws(Node):
         response.message = 'camera homing aborted' if running else 'camera homing not running'
         return response
 
+    def _on_segmentation(self, request, response):
+        if not request.data:
+            self._visual_segmentation = False
+            self._unload_segmenter()
+            response.success, response.message = True, 'Jaws and object segmentation off'
+            return response
+        if not self._enable_segmenter():
+            response.success, response.message = False, (
+                f'Segmentation model failed to load: {self._segmenter_error}')
+            return response
+        self._visual_segmentation = True
+        response.success, response.message = True, 'Jaws and object segmentation on'
+        return response
+
     def _on_grip(self, request, response):
         if not request.data:
             self._set_grip(False, 'off')
@@ -244,9 +322,12 @@ class GripperJaws(Node):
             response.success, response.message = False, f'no position of {self._joint}'
         elif self._measurement is None or time.monotonic() - self._stamp > 2.0:
             response.success, response.message = False, 'no camera image'
+        elif not self._enable_segmenter():
+            response.success, response.message = False, (
+                f'Segmentation model failed to load: {self._segmenter_error}')
         else:
             self._set_grip(True, 'waiting for an object')
-            response.success, response.message = True, 'Grip object on'
+            response.success, response.message = True, 'Segmentation grip mode on'
         return response
 
     # ------------------------------------------------------------------ grip object
@@ -258,6 +339,8 @@ class GripperJaws(Node):
             self._grip.message = message
             self._grip_enabled = enabled
             self._grip_zeros = 3
+        if not enabled:
+            self._unload_segmenter()
         if was != enabled:
             self.get_logger().info(f'Grip object {"on" if enabled else "off"}: {message}')
 

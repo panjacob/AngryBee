@@ -15,7 +15,6 @@ import numpy as np
 from .jaw_edges import JawMeasurement
 
 JAW_CLASSES = ('jaw_left', 'jaw_right')
-CLASSES = (*JAW_CLASSES, 'object')  # compatibility with earlier three-class training sets
 
 
 def _largest(mask):

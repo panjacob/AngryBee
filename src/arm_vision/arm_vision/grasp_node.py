@@ -21,10 +21,12 @@ Sequence of ~/start_grasp
 Any step can be interrupted with ~/abort, which also holds the arm where it is.
 """
 
+import gc
 import json
 import math
 import threading
 import time
+from contextlib import suppress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cv2
@@ -32,7 +34,7 @@ import numpy as np
 import rclpy
 from rclpy.executors import ExternalShutdownException, MultiThreadedExecutor
 from rclpy.node import Node
-from rclpy.qos import qos_profile_sensor_data
+from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
 from sensor_msgs.msg import CompressedImage, Image, JointState
 from std_msgs.msg import String
 from std_srvs.srv import SetBool, Trigger
@@ -180,6 +182,11 @@ class GraspNode(Node):
                                 lambda req, res, action=action: self._trigger(action, res))
         self.create_service(SetBool, '~/enable',
                             lambda req, res: self._trigger(lambda: self.set_enabled(req.data), res))
+        self.create_service(SetBool, '~/grip_mode',
+                            lambda req, res: self._trigger(
+                                lambda: self.set_grip_mode(req.data), res))
+        latched = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
+        self.create_subscription(String, '~/model_config', self._on_model_config, latched)
         self.create_timer(0.5, self._publish_status)
         self._perception = threading.Thread(target=self._perception_loop, daemon=True)
         self._perception.start()
@@ -223,6 +230,47 @@ class GraspNode(Node):
             self._set('error', f'Detector unavailable: {exc}')
         with self._cond:
             self._cond.notify_all()
+
+    def _on_model_config(self, message):
+        try:
+            config = json.loads(message.data)
+            if self._busy.locked() or self._enabled:
+                self.get_logger().warning('Ignoring model_config while Object detection mode is active')
+                return
+            model = str(config.get('model', '')).strip()
+            prompts = str(config.get('prompts', '')).strip()
+            if model:
+                self.model_path = model
+            if prompts:
+                self.prompts = [value.strip() for value in prompts.split(',') if value.strip()]
+            self._detector = None
+            self._detector_state = 'off'
+            self._status = {}
+        except (TypeError, ValueError, KeyError) as exc:
+            self.get_logger().warning(f'Ignoring invalid model_config: {exc}')
+
+    def set_grip_mode(self, enabled):
+        if enabled:
+            ok, message = self.set_enabled(True)
+            if not ok:
+                return ok, message
+            if not self._busy.locked():
+                ok, message = self.start_grasp()
+            return ok, 'Object detection mode on; ' + message
+        self.abort()
+        with self._cond:
+            self._enabled = False
+            self._obs = None
+            self._detector = None
+            self._detector_state = 'off'
+            self._cond.notify_all()
+        gc.collect()
+        with suppress(Exception):
+            import torch  # noqa: PLC0415 - optional heavy dependency
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+        self._set('idle', 'Object detection mode off.')
+        return True, 'Object detection mode off'
 
     def set_enabled(self, enabled):
         """Switch perception (detection, segmentation, annotated stream) on or off."""

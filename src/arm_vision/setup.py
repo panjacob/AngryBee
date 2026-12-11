@@ -11,7 +11,7 @@ setup(
     data_files=[
         ('share/ament_index/resource_index/packages', ['resource/' + package_name]),
         ('share/' + package_name, ['package.xml']),
-        # gripper_jaws.yaml, gripper_jaws_templates.npz and the optional gripper_seg.pt
+        # Jaw calibration plus optional gripper_seg.pt and FastSAM-s.pt model weights.
         ('share/' + package_name + '/config', glob('config/*')),
     ],
     install_requires=['setuptools'],
@@ -26,6 +26,7 @@ setup(
         'console_scripts': [
             'grasp_node = arm_vision.grasp_node:main',
             'gripper_jaws = arm_vision.jaw_node:main',
+            'vla_grip = arm_vision.vla_grip:main',
             'learn_gripper_jaws = arm_vision.jaw_edges:main',
         ],
     },

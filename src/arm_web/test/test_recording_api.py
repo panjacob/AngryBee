@@ -37,6 +37,7 @@ def api(tmp_path):
         cameras={'camera': CameraFrames(), 'camera2': CameraFrames()},
         vision=CameraFrames(), vision_snapshot=lambda: {'available': False, 'node': False},
         jaws_snapshot=lambda: {'node': False},
+        vla_grip_snapshot=lambda: {'node': False},
         gamepad_settings=SimpleNamespace(snapshot=lambda: {}),
         plan_snapshot=lambda: {'state': 'none'},
         jog=lambda body: (requests.append(body) or False, 'Controller is stopped'))
@@ -66,7 +67,7 @@ def api(tmp_path):
 def test_recording_api_persists_without_motion_commands(api):
     request, recorder, commands = api
     assert request('/state')[1]['recording']['ready']
-    code, body = request('/api/recording/start', {'task': 'Reach the target'})
+    code, body = request('/api/recording/start', {'task': 'Reach the target', 'purpose': 'diagnostics'})
     assert code == 200 and body['ok']
     assert body['recording']['cameras'] == ['camera']
     assert request('/api/recording/start', {'task': 'Duplicate'})[0] == 400
@@ -100,6 +101,7 @@ def test_refused_motion_command_is_not_labelled_successful(api):
 def test_bad_recording_request_and_no_episode(api):
     request, _, _ = api
     assert request('/api/recording/start', {})[0] == 400
+    assert request('/api/recording/start', {'task': 'Bad type', 'purpose': 'other'})[0] == 400
     assert request('/api/recording/start', {'task': 42})[0] == 400
     assert request('/api/recording/stop', {})[0] == 400
 

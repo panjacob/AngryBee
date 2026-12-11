@@ -86,6 +86,10 @@ const context = vm.createContext({
         state.gamepad_settings = {settings: JSON.parse(options.body).settings, revision: 'saved'};
         return {ok: true, json: async () => ({ok: true, ...state.gamepad_settings})};
       }
+      if (url === '/api/gripper/models') {
+        const models = JSON.parse(options.body).models;
+        return {ok: true, json: async () => ({ok: true, message: 'Gripper models saved.', models})};
+      }
       if (url === '/api/board_config')
         return {ok: !boardConfigFailure, json: async () => ({
           ok: !boardConfigFailure, message: boardConfigFailure ? 'Board rejected config' : 'Saved /home/panjacob/ROS2/NanoBee/NanoBeeDriver/config.yaml. More details',
@@ -108,7 +112,7 @@ const context = vm.createContext({
     return {ok: true, json: async () => JSON.parse(JSON.stringify(state))};
   },
 });
-vm.runInContext(script.replace('setInterval(poll, 200);\npoll();',
+vm.runInContext(script.replace(/setInterval\(poll, 200\);\r?\npoll\(\);/,
   'setInterval(poll, 200);\nglobalThis.startupPoll = poll();'), context);
 const run = code => vm.runInContext(code, context);
 
@@ -299,7 +303,8 @@ async function main() {
   await run('toggleRecording()');
   await startRecording;
   assert.equal(requests.length, prior + 1, 'double click must not start twice');
-  assert.deepEqual(requests.pop(), {url: '/api/recording/start', body: {task: 'Reach the target'}});
+  assert.deepEqual(requests.pop(), {url: '/api/recording/start', body: {
+    task: 'Reach the target', purpose: 'training'}});
   assert.equal(element('recordingToggle').textContent, 'Stop recording');
   assert.equal(element('recordingTop').hidden, false);
   assert.equal(element('recordingTask').disabled, true);
@@ -338,7 +343,31 @@ async function main() {
   state.config.direct_motion_available = true;
   state.config.motors_control_available = true;
   state.status = {motors_enabled: {value: true, age: 0}, motors_powered: {value: 'joint1,joint3', age: 0}};
+  state.config.gripper_models = {
+    models: {segmentation_model: 'gripper_seg.pt', object_model: 'FastSAM-s.pt',
+             detection_model: 'yolov8s-worldv2.pt', detection_prompts: 'kiwi,kiwi fruit',
+             vla_model_python: '', vla_checkpoint: '', vla_close_speed_deg_s: 7.5,
+    vla_open_speed_deg_s: 10, vla_max_step_deg: 1.5, vla_smoothing_frames: 5,
+    vla_stop_on_contact: true, segmentation_fast_speed_deg_s: 20,
+    segmentation_slow_speed_deg_s: 6},
+    detection_models: ['D:/models/yolov8s-worldv2.pt'],
+    segmentation_models: ['D:/models/gripper_seg.pt'], object_models: ['D:/models/FastSAM-s.pt'],
+    vla_model_pythons: ['D:/venv/python.exe'],
+    vla_checkpoints: ['D:/models/pi05/pretrained_model'], path: 'D:/settings/gripper_models.json',
+  };
   await run('poll()');
+  assert.equal(element('gripperModelsPanel').hidden, false);
+  element('gripperVlaPython').value = 'D:/venv/python.exe';
+  element('gripperVlaCheckpoint').value = 'D:/models/pi05/pretrained_model';
+  await run('saveGripperModels()');
+  assert.deepEqual(requests.at(-1), {url: '/api/gripper/models', body: {models: {
+    segmentation_model: 'gripper_seg.pt', object_model: 'FastSAM-s.pt',
+    detection_model: 'yolov8s-worldv2.pt', detection_prompts: 'kiwi,kiwi fruit',
+    vla_model_python: 'D:/venv/python.exe',
+    vla_checkpoint: 'D:/models/pi05/pretrained_model', vla_close_speed_deg_s: 7.5,
+    vla_open_speed_deg_s: 10, vla_max_step_deg: 1.5, vla_smoothing_frames: 5,
+    vla_stop_on_contact: true, segmentation_fast_speed_deg_s: 20,
+    segmentation_slow_speed_deg_s: 6}}});
   assert.equal(element('motorsToggle').hidden, false);
   assert.equal(element('motorHeading').hidden, false);
   assert.ok(element('motorsToggle').innerHTML.includes('Disable motors'));
@@ -496,7 +525,9 @@ async function main() {
   // Gripper jaws from arm_vision gripper_jaws: gauge ring, readout, camera overlay, camera homing.
   state.jaws = {node: true, ok: true, joint: 'joint4', gap_px: 5.3, jaw_deg: 3.5, closed: false,
                 image: [320, 240], edges: [[100, 133.2, 138.5], [110, 133.4, 138.7]], age_s: 0.05,
-                homing: {state: 'idle', message: '', available: true}};
+                homing: {state: 'idle', message: '', available: true},
+                grip: {enabled: false, state: 'waiting', message: 'waiting for an object'}};
+  state.vla_grip = {node: true, enabled: false, state: 'off', message: 'VLA Pi0.5 is off'};
   state.joints = {joint4: {position_deg: 0.1}};
   element('cam').hidden = false;
   await run('poll()');
@@ -508,6 +539,19 @@ async function main() {
   assert.match(element('cam_jaws').innerHTML, /polyline class="edge left" points="133.2,100 133.4,110"/);
   assert.equal(element('cam_jaws').style.display, 'block');
   assert.equal(element('jawsToggle').hidden, false);
+  assert.equal(element('gripperCard').hidden, false);
+  assert.equal(element('objectDetectionMode').textContent.trim(), 'Object detection: off');
+  assert.equal(element('segmentationMode').textContent.trim(), 'Segmentation: off');
+  assert.equal(element('vlaMode').textContent.trim(), 'VLA Pi0.5: off');
+  await run("toggleGripMode('object_detection')");
+  assert.deepEqual(requests.at(-1), {url: '/api/gripper/mode',
+                                     body: {mode: 'object_detection', enable: true}});
+  await run("toggleGripMode('segmentation')");
+  assert.deepEqual(requests.at(-1), {url: '/api/gripper/mode',
+                                     body: {mode: 'segmentation', enable: true}});
+  await run("toggleGripMode('vla_pi05')");
+  assert.deepEqual(requests.at(-1), {url: '/api/gripper/mode',
+                                     body: {mode: 'vla_pi05', enable: true}});
   await run('jawsHome()');
   assert.equal(requests.at(-1).url, '/api/jaws/home');
   state.jaws = {...state.jaws, closed: true, gap_px: 0, jaw_deg: 0, homing: {state: 'running', message: 'step 2', available: true}};

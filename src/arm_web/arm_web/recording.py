@@ -62,6 +62,7 @@ class EpisodeRecorder:
         self._selected = []
         self._count = 0
         self._task = ''
+        self._purpose = 'training'
         self._closed = False
 
     def update_camera(self, name, msg):
@@ -128,7 +129,7 @@ class EpisodeRecorder:
                 now - self._joints['received_monotonic_ns']) / 1e9 < STALE_S
             available = [name for name, frame in self._frames.items()
                          if (now - frame['received_monotonic_ns']) / 1e9 < STALE_S]
-            return {'state': self._state, 'task': self._task,
+            return {'state': self._state, 'task': self._task, 'purpose': self._purpose,
                     'path': str(self._path) if self._path else None,
                     'error': self._error, 'cameras': list(self._selected),
                     'available_cameras': available, 'joints_ready': joints_ready,
@@ -137,13 +138,15 @@ class EpisodeRecorder:
                     'elapsed_s': 0.0 if self._start is None else (
                         (self._end or now) - self._start) / 1e9}
 
-    def start(self, task, configuration):
+    def start(self, task, configuration, purpose='training'):
         with self._lifecycle:
-            return self._start_episode(task, configuration)
+            return self._start_episode(task, configuration, purpose)
 
-    def _start_episode(self, task, configuration):
+    def _start_episode(self, task, configuration, purpose):
         if not isinstance(task, str) or not task.strip() or len(task) > 2048:
             raise ValueError('Enter a task description (1-2048 characters).')
+        if purpose not in ('training', 'diagnostics'):
+            raise ValueError('Recording type must be training or diagnostics.')
         with self._cond:
             if self._closed:
                 raise ValueError('Recorder is shutting down.')
@@ -158,6 +161,7 @@ class EpisodeRecorder:
                 raise ValueError('Recording requires at least one live camera.')
             self._state = 'starting'
             self._task = task.strip()
+            self._purpose = purpose
             self._error = None
             self._start, self._end = now, None
             self._selected = sorted(selected)
@@ -217,7 +221,8 @@ class EpisodeRecorder:
     def _run(self, task, configuration, initial, started):
         videos, outputs, sizes, counts = {}, {}, {}, {}
         metadata = {
-            'schema_version': 1, 'task': task, 'started_utc': datetime.now(timezone.utc).isoformat(),
+            'schema_version': 1, 'task': task, 'purpose': self._purpose,
+            'started_utc': datetime.now(timezone.utc).isoformat(),
             'start_monotonic_ns': self._start, 'fps': FPS, 'configuration': configuration,
             'topics': self.topics, 'cameras': {}, 'status': 'incomplete',
             'units': {'positions_rad': 'rad', 'velocities_rad_s': 'rad/s',

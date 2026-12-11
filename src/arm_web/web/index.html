@@ -52,6 +52,8 @@
   .panel-controls { display: flex; align-items: center; gap: .45rem; margin-left: auto; }
   .panel-controls select, .panel-controls button { font-size: .79rem; }
   .panel-content { min-width: 0; padding: 1rem; }
+  #gripperCard.gripper-standalone { padding: 1rem; margin: 0; background: var(--card); }
+  #gripperCard.gripper-standalone > h3 { font-size: 1.12em; margin-bottom: .6em; }
   .panel-content > [role=tabpanel]:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
   .panel-subsection, .recording-controls { border-top: 1px solid var(--hairline); margin-top: 1rem; padding-top: 1rem; }
   .motion-tabs, .panel-switches { display: flex; align-items: center; flex-wrap: wrap; gap: .3rem; }
@@ -154,6 +156,30 @@
   .joint-toolbar .jog-speed input { width: clamp(4em, 15vw, 11em); }
   .joint-toolbar label > span { min-width: 3.2em; font-variant-numeric: tabular-nums; }
   .actions { display: flex; gap: .6em; flex-wrap: wrap; padding: .9em 0 .3em; }
+  .field-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(24rem, 100%), 1fr)); gap: .75em; margin-top: .8em; }
+  .field-grid label { display: grid; gap: .3em; min-width: 0; }
+  .field-grid input { width: 100%; min-width: 0; box-sizing: border-box; font-family: var(--mono); }
+  .grip-log { max-height: 10rem; overflow: auto; margin: .5rem 0 0; padding: .65rem; border: 1px solid var(--hairline); border-radius: 6px; background: rgba(0,0,0,.24); color: var(--text-2); font: .7rem/1.45 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+  .runtime-details { margin-top: .4rem; }
+  .grip-intent { display: grid; grid-template-columns: auto minmax(0,1fr) auto; align-items: center; gap: .8rem; margin-top: .65rem; padding: .75rem 1rem; border: 1px solid var(--hairline); border-radius: 7px; background: var(--raised); }
+  .grip-intent.close { border-color: rgba(48,209,88,.55); color: var(--green); }
+  .grip-intent.open { border-color: rgba(255,196,23,.55); color: var(--honey); }
+  .grip-intent-icon { font-size: 2.2rem; line-height: 1; }
+  .grip-intent strong { display: block; font-size: 1.35rem; letter-spacing: 0; }
+  .grip-intent span { color: var(--text-2); font: 700 .85rem var(--mono); }
+  .grip-intent-value { text-align: right; }
+  .grip-intent-value > span { display: block; font: 600 .68rem var(--font); text-transform: uppercase; }
+  .grip-intent-value b { font-size: 1.4rem; }
+  .grip-intent-value small { font-size: .75rem; }
+  .gripper-control-group { margin-top: .75rem; padding: .75rem; border: 1px solid var(--hairline); border-radius: 7px; background: rgba(0,0,0,.12); }
+  .gripper-control-group:first-of-type { margin-top: 0; }
+  .gripper-group-title { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; }
+  .gripper-group-title span { color: var(--text); font-size: .82rem; font-weight: 700; text-transform: uppercase; }
+  .gripper-group-title small { color: var(--text-3); font: 600 .68rem var(--mono); }
+  .gripper-control-group .actions { padding-top: .55rem; }
+  #gripperVisualsPanel button[aria-pressed="true"] { outline: 2px solid var(--honey); }
+  .jaw-settings { margin-top: .8rem; }
+  .jaw-settings .check-row { display: inline-flex; align-items: center; gap: .45rem; }
   .target-actions .actions { align-items: center; }
   .actions .row-label { color: var(--text-3); font-size: .76em; font-weight: 700; letter-spacing: .07em; text-transform: uppercase; min-width: 3.6em; }
   .with-help { display: inline-flex; align-items: center; gap: .45rem; }
@@ -265,7 +291,8 @@
   .jaws-readout .chip.object { color: #8af0a8; border-color: rgba(48, 209, 88, .45); }
   .vision-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; }
   .vision-controls .hint { margin: 0; font-size: .75rem; overflow-wrap: anywhere; }
-  #visionToggle[aria-pressed="true"] { outline: 2px solid #d03cd0; }
+  #visionToggle[aria-pressed="true"], #segmentationMode[aria-pressed="true"],
+  #vlaMode[aria-pressed="true"] { outline: 2px solid #d03cd0; }
   .recording-controls { display: flex; flex-wrap: wrap; align-items: end; gap: .55em; }
   .recording-controls label { display: flex; flex: 1 1 15em; min-width: 0; flex-direction: column; gap: .3em; font-size: .84em; }
   .recording-controls input { min-width: 0; }
@@ -545,27 +572,104 @@
 
 <section class="panel-subsection" id="gripperCard" hidden>
   <h3>Gripper</h3>
-  <p>Jaw opening <b id="gripperActual">–</b> mm</p>
-  <div class="row actions">
-    <button id="gripperOpen" onclick="moveGripper(config.gripper.max_mm)" disabled>Open</button>
-    <button id="gripperClose" onclick="moveGripper(config.gripper.min_mm)" disabled>Close</button>
-    <label>Target [mm] <input id="gripperTarget" type="number" min="16" max="64" value="52" step="0.5"></label>
-    <button id="gripperMove" onclick="moveGripper($('gripperTarget').valueAsNumber)" disabled>Set opening</button>
-  </div>
-  <div id="gripperForcePanel" hidden>
-    <div class="row actions">
-      <label>Grip force [N] <input id="gripperForceTarget" type="number" min="0.1" max="15" value="4" step="0.1"></label>
-      <button id="gripperForceButton" onclick="setGripForce()" disabled>Grip and hold</button>
-      <button type="button" class="help-button" aria-label="About grip and hold" aria-describedby="gripperHoldHint">?</button>
-      <span id="gripperHoldHint" hidden>Grip and hold uses contact on both pads.</span>
+  <section class="gripper-control-group" id="gripperVisualsPanel">
+    <div class="gripper-group-title"><span>Visual overlays</span><small>No motion</small></div>
+    <div class="row actions" role="group" aria-label="Gripper visual overlays">
+      <button id="jawsToggle" aria-pressed="true" onclick="toggleJawsOverlay()" disabled>Jaw edges</button>
+      <button id="jawsSegmentationToggle" aria-pressed="false" onclick="toggleJawsSegmentation()" disabled>Jaws + object</button>
+      <button id="visionToggle" aria-pressed="false" onclick="toggleVision()" disabled>Object detection</button>
     </div>
-    <p class="hint">
-      Target <b id="gripperForceSet">–</b> N · Load <b id="gripperForceActual">–</b> N ·
-      <span id="graspObjectLabel">Banana</span> <b id="bananaCondition">–</b>
-    </p>
-    <p class="hint compact-status" id="gripperPadContact"></p>
+    <span id="visionStatus" class="hint muted" role="status"></span>
+  </section>
+  <section class="gripper-control-group" id="gripperModesPanel" hidden>
+    <div class="gripper-group-title"><span>Grip mode</span><small>One active</small></div>
+    <div class="row actions" role="group" aria-label="Grip mode">
+      <button id="objectDetectionMode" aria-pressed="false" onclick="toggleGripMode('object_detection')" disabled>
+        Object detection
+      </button>
+      <button id="segmentationMode" aria-pressed="false" onclick="toggleGripMode('segmentation')" disabled>
+        Segmentation
+      </button>
+      <button id="vlaMode" aria-pressed="false" onclick="toggleGripMode('vla_pi05')" disabled>
+        VLA Pi0.5
+      </button>
+      <button id="vlaTest" onclick="testVlaGrip()" disabled title="Load Pi0.5, predict once, and send no robot command">Test VLA (no motion)</button>
+    </div>
+    <p id="gripperModeStatus" class="hint muted" role="status" aria-live="polite"></p>
+    <div id="gripIntentPanel" class="grip-intent" hidden>
+      <span id="gripIntentIcon" class="grip-intent-icon" aria-hidden="true">●</span>
+      <div>
+        <strong id="gripIntentLabel">HOLD</strong>
+        <span><b id="gripCurrentDeg">–</b>° current → <b id="gripTargetDeg">–</b>° target</span>
+      </div>
+      <div class="grip-intent-value">
+        <span>Speed</span><b id="gripSpeedDeg">–</b><small>°/s</small>
+      </div>
+    </div>
+    <details class="runtime-details">
+      <summary>Runtime log</summary>
+      <pre id="vlaGripLog" class="grip-log" aria-label="VLA runtime log"></pre>
+    </details>
+  </section>
+  <section class="gripper-control-group" id="gripperJawMotionPanel">
+    <div class="gripper-group-title"><span>Jaw motion</span><small>Editable · live after save</small></div>
+    <div class="field-grid jaw-settings">
+      <label>VLA close [°/s] <input id="vlaCloseSpeed" type="number" min="0.1" max="360" step="0.1"></label>
+      <label>VLA open [°/s] <input id="vlaOpenSpeed" type="number" min="0.1" max="360" step="0.1"></label>
+      <label>VLA max step [°] <input id="vlaMaxStep" type="number" min="0.1" max="30" step="0.1"></label>
+      <label>VLA smoothing [frames] <input id="vlaSmoothing" type="number" min="1" max="15" step="1"></label>
+      <label>Segmentation fast [°/s] <input id="segFastSpeed" type="number" min="0.1" max="360" step="0.1"></label>
+      <label>Segmentation slow [°/s] <input id="segSlowSpeed" type="number" min="0.1" max="360" step="0.1"></label>
+      <label class="check-row"><input id="vlaStopContact" type="checkbox"> Stop VLA at jaw contact</label>
+    </div>
+    <div class="row actions">
+      <button id="jawSettingsSave" onclick="saveGripperModels()" disabled>Save jaw settings</button>
+      <span class="hint muted">Saved settings apply to the next and current mode.</span>
+    </div>
+  </section>
+  <details id="gripperModelsPanel" hidden>
+    <summary>Models</summary>
+    <div class="field-grid">
+      <label>Object detector model <input id="gripperDetectionModel" list="gripperDetectionModels" placeholder="yolov8s-worldv2.pt" spellcheck="false"></label>
+      <label>Object prompts <input id="gripperDetectionPrompts" placeholder="kiwi,kiwi fruit" spellcheck="false"></label>
+      <label>Segmentation model <input id="gripperSegModel" list="gripperSegModels" placeholder="gripper_seg.pt" spellcheck="false"></label>
+      <label>Object mask model <input id="gripperObjectModel" list="gripperObjectModels" placeholder="FastSAM-s.pt" spellcheck="false"></label>
+      <label>Pi0.5 Python <input id="gripperVlaPython" list="gripperVlaPythons" placeholder="D:\path\to\lerobot-venv\python.exe" spellcheck="false"></label>
+      <label>Pi0.5 checkpoint <input id="gripperVlaCheckpoint" list="gripperVlaCheckpoints" placeholder="Recordings\runs\hardware\pretrained_model" spellcheck="false"></label>
+    </div>
+    <datalist id="gripperDetectionModels"></datalist>
+    <datalist id="gripperSegModels"></datalist>
+    <datalist id="gripperObjectModels"></datalist>
+    <datalist id="gripperVlaPythons"></datalist>
+    <datalist id="gripperVlaCheckpoints"></datalist>
+    <div class="row actions">
+      <button id="gripperModelsSave" onclick="saveGripperModels()" disabled>Save models</button>
+      <span id="gripperModelsStatus" class="hint muted" role="status"></span>
+    </div>
+  </details>
+  <div id="gripperManualPanel" hidden>
+    <p>Jaw opening <b id="gripperActual">–</b> mm</p>
+    <div class="row actions">
+      <button id="gripperOpen" onclick="moveGripper(config.gripper.max_mm)" disabled>Open</button>
+      <button id="gripperClose" onclick="moveGripper(config.gripper.min_mm)" disabled>Close</button>
+      <label>Target [mm] <input id="gripperTarget" type="number" min="16" max="64" value="52" step="0.5"></label>
+      <button id="gripperMove" onclick="moveGripper($('gripperTarget').valueAsNumber)" disabled>Set opening</button>
+    </div>
+    <div id="gripperForcePanel" hidden>
+      <div class="row actions">
+        <label>Grip force [N] <input id="gripperForceTarget" type="number" min="0.1" max="15" value="4" step="0.1"></label>
+        <button id="gripperForceButton" onclick="setGripForce()" disabled>Grip and hold</button>
+        <button type="button" class="help-button" aria-label="About grip and hold" aria-describedby="gripperHoldHint">?</button>
+        <span id="gripperHoldHint" hidden>Grip and hold uses contact on both pads.</span>
+      </div>
+      <p class="hint">
+        Target <b id="gripperForceSet">–</b> N · Load <b id="gripperForceActual">–</b> N ·
+        <span id="graspObjectLabel">Banana</span> <b id="bananaCondition">–</b>
+      </p>
+      <p class="hint compact-status" id="gripperPadContact"></p>
+    </div>
+    <p class="muted hint" id="gripperStatus" role="status">Waiting for the gripper controller…</p>
   </div>
-  <p class="muted hint" id="gripperStatus" role="status">Waiting for the gripper controller…</p>
 </section>
 
   </div>
@@ -587,13 +691,7 @@
     </div>
   </header>
   <div class="panel-content">
-  <div class="vision-controls">
-    <button id="visionToggle" aria-pressed="false" onclick="toggleVision()" disabled>Gripper segmentation: off</button>
-    <span id="visionStatus" class="hint muted"></span>
-    <button id="jawsToggle" aria-pressed="true" onclick="toggleJawsOverlay()" hidden title="Jaw edges measured by arm_vision gripper_jaws">Jaw edges: on</button>
-    <button id="gripToggle" aria-pressed="false" onclick="toggleGrip()" hidden title="Close the gripper on an object seen between the jaws (stops at contact, does not squeeze); open it when there is none">Grip object: off</button>
-    <span id="gripStatus" class="hint muted" aria-live="polite"></span>
-  </div>
+  <div class="vision-controls" hidden></div>
   <div id="cameraViews" class="cameras">
     <div>
       <h3>USB camera</h3>
@@ -613,6 +711,10 @@
   <div id="cameras" class="cameras" hidden></div>
   <p id="cameraEmpty" class="hint" hidden>No cameras configured.</p>
   <div class="recording-controls">
+    <label>Recording type <select id="recordingPurpose" onchange="renderRecording()">
+      <option value="training">Training</option>
+      <option value="diagnostics">Diagnostics (debug only)</option>
+    </select></label>
     <label>Task description <input id="recordingTask" type="text" maxlength="2048" oninput="renderRecording()"></label>
     <span class="with-help">
       <button id="recordingToggle" onclick="toggleRecording()" disabled>Record</button>
@@ -982,6 +1084,8 @@ let episodeResetPending = false;
 function renderRecording() {
   const active = ['starting', 'recording', 'stopping'].includes(recording?.state);
   if (active && recording.task) $('recordingTask').value = recording.task;
+  if (active && recording.purpose) $('recordingPurpose').value = recording.purpose;
+  $('recordingPurpose').disabled = active || recordingPending;
   $('recordingToggle').textContent = active ? 'Stop recording' : 'Record';
   $('recordingToggle').disabled = !connected || recordingPending || episodeResetPending
     || ['starting', 'stopping'].includes(recording?.state)
@@ -1051,7 +1155,8 @@ async function toggleRecording() {
   renderRecording();
   try {
     const response = await post('/api/recording/' + (stopping ? 'stop' : 'start'),
-      stopping ? {} : {task: $('recordingTask').value}, true);
+      stopping ? {} : {task: $('recordingTask').value,
+                       purpose: $('recordingPurpose').value || 'training'}, true);
     recordingPollAfter = pollSequence;
     if (response?.recording) recording = response.recording;
     if (!response?.ok) recordingNotice = response?.message || 'Recording request failed; reconnect to inspect backend status.';
@@ -1076,7 +1181,7 @@ function renderVision(state) {
   vision = state || null;
   const button = $('visionToggle');
   const on = !!vision?.enabled;
-  button.textContent = 'Gripper segmentation: ' + (on ? 'on' : 'off');
+  button.textContent = 'Object detection' + (on ? ': on' : '');
   button.setAttribute('aria-pressed', String(on));
   button.disabled = !connected || visionPending || !vision?.node || (on && !!vision?.busy);
   const status = $('visionStatus');
@@ -1263,6 +1368,7 @@ function renderJointPositions() {
 let jaws = null;
 let jawsOverlayOn = true;
 let jawsPending = false;
+let jawsSegmentationPending = false;
 const jawsJoint = () => jaws?.node && typeof jaws.joint === 'string' ? jaws.joint : null;
 const jawsHomingRunning = () => jaws?.homing?.state === 'running';
 const fmtAngle = (deg, sign = false) => {
@@ -1328,8 +1434,14 @@ function renderJawsGauge() {
 function renderJawsOverlay() {
   const target = $('cameraViews').hidden ? 'camera_1' : 'cam';
   $('jawsToggle').hidden = !jaws?.node;
-  $('jawsToggle').textContent = 'Jaw edges: ' + (jawsOverlayOn ? 'on' : 'off');
+  $('jawsToggle').disabled = !jaws?.node;
+  $('jawsToggle').textContent = 'Jaw edges' + (jawsOverlayOn ? ': on' : '');
   $('jawsToggle').setAttribute('aria-pressed', String(jawsOverlayOn));
+  const segmentationOn = !!jaws?.visual_segmentation;
+  const segmentationButton = $('jawsSegmentationToggle');
+  segmentationButton.disabled = !jaws?.node || jawsSegmentationPending || jaws?.grip?.enabled;
+  segmentationButton.textContent = 'Jaws + object' + (segmentationOn ? ': on' : '');
+  segmentationButton.setAttribute('aria-pressed', String(segmentationOn));
   for (const id of ['cam', 'camera_1']) {
     const svg = $(id + '_jaws'), labels = $(id + '_jawsLabels');
     if (!svg || !labels) continue;
@@ -1404,32 +1516,158 @@ function renderJaws(state) {
   renderGrip();
 }
 
-let gripPending = false;
-function renderGrip() {
-  const button = $('gripToggle'), status = $('gripStatus');
-  const grip = jaws?.grip;
-  button.hidden = !grip;
-  status.hidden = !grip;
-  if (!grip) return;
-  const on = !!grip.enabled;
-  button.textContent = 'Grip object: ' + (on ? 'on' : 'off');
-  button.setAttribute('aria-pressed', String(on));
-  button.disabled = !connected || gripPending || (!on && (armed === false || jawsHomingRunning()));
-  status.textContent = on ? `${grip.state}: ${grip.message || ''}` : '';
-  status.className = 'hint ' + (on ? (grip.state === 'holding' ? 'ok' : '') : 'muted');
+let vlaGrip = null;
+let gripModePending = false;
+let gripperModelsPending = false;
+let gripperModelsSignature = '';
+const modelOption = value => `<option value="${String(value).replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')}"></option>`;
+
+function renderGripperModels() {
+  const settings = config.gripper_models;
+  $('gripperModelsPanel').hidden = !settings || !!config.simulation;
+  if (!settings || config.simulation) return;
+  const models = settings.models || {};
+  const signature = JSON.stringify(models);
+  if (signature !== gripperModelsSignature) {
+    $('gripperDetectionModel').value = models.detection_model || '';
+    $('gripperDetectionPrompts').value = models.detection_prompts || '';
+    $('gripperSegModel').value = models.segmentation_model || '';
+    $('gripperObjectModel').value = models.object_model || '';
+    $('gripperVlaPython').value = models.vla_model_python || '';
+    $('gripperVlaCheckpoint').value = models.vla_checkpoint || '';
+    $('vlaCloseSpeed').value = models.vla_close_speed_deg_s ?? 7.5;
+    $('vlaOpenSpeed').value = models.vla_open_speed_deg_s ?? 10;
+    $('vlaMaxStep').value = models.vla_max_step_deg ?? 1.5;
+    $('vlaSmoothing').value = models.vla_smoothing_frames ?? 5;
+    $('vlaStopContact').checked = models.vla_stop_on_contact !== false;
+    $('segFastSpeed').value = models.segmentation_fast_speed_deg_s ?? 20;
+    $('segSlowSpeed').value = models.segmentation_slow_speed_deg_s ?? 6;
+    gripperModelsSignature = signature;
+  }
+  $('gripperDetectionModels').innerHTML = (settings.detection_models || []).map(modelOption).join('');
+  $('gripperSegModels').innerHTML = (settings.segmentation_models || []).map(modelOption).join('');
+  $('gripperObjectModels').innerHTML = (settings.object_models || []).map(modelOption).join('');
+  $('gripperVlaPythons').innerHTML = (settings.vla_model_pythons || []).map(modelOption).join('');
+  $('gripperVlaCheckpoints').innerHTML = (settings.vla_checkpoints || []).map(modelOption).join('');
+  $('gripperModelsSave').disabled = !connected || gripperModelsPending;
+  $('jawSettingsSave').disabled = !connected || gripperModelsPending;
+  $('gripperModelsStatus').textContent = settings.path ? `Saved in ${settings.path}` : '';
 }
 
-async function toggleGrip() {
-  if (!jaws?.grip || gripPending) return;
-  const enable = !jaws.grip.enabled;
-  if (enable) stopJog();
-  gripPending = true;
+async function saveGripperModels() {
+  if (gripperModelsPending) return;
+  gripperModelsPending = true;
+  renderGripperModels();
+  try {
+    const response = await post('/api/gripper/models', {models: {
+      segmentation_model: $('gripperSegModel').value.trim(),
+      object_model: $('gripperObjectModel').value.trim(),
+      detection_model: $('gripperDetectionModel').value.trim(),
+      detection_prompts: $('gripperDetectionPrompts').value.trim(),
+      vla_model_python: $('gripperVlaPython').value.trim(),
+      vla_checkpoint: $('gripperVlaCheckpoint').value.trim(),
+      vla_close_speed_deg_s: Number($('vlaCloseSpeed').value),
+      vla_open_speed_deg_s: Number($('vlaOpenSpeed').value),
+      vla_max_step_deg: Number($('vlaMaxStep').value),
+      vla_smoothing_frames: Number($('vlaSmoothing').value),
+      vla_stop_on_contact: $('vlaStopContact').checked,
+      segmentation_fast_speed_deg_s: Number($('segFastSpeed').value),
+      segmentation_slow_speed_deg_s: Number($('segSlowSpeed').value),
+    }}, true);
+    config.gripper_models.models = response.models;
+    gripperModelsSignature = '';
+    renderGripperModels();
+    $('gripperModelsStatus').textContent = response.message || 'Models saved.';
+  } finally {
+    gripperModelsPending = false;
+    renderGripperModels();
+  }
+}
+
+function renderGrip() {
+  const objectDetectionOn = !!vision?.enabled;
+  const segmentation = jaws?.grip;
+  const segmentationOn = !!segmentation?.enabled;
+  const vlaOn = !!vlaGrip?.enabled;
+  const available = !!vision?.node || !!segmentation || !!vlaGrip?.node;
+  $('gripperModesPanel').hidden = !available;
+  if (!available) return;
+  const detectionButton = $('objectDetectionMode');
+  detectionButton.textContent = 'Object detection: ' + (objectDetectionOn ? 'on' : 'off');
+  detectionButton.setAttribute('aria-pressed', String(objectDetectionOn));
+  detectionButton.disabled = !vision?.node || !connected || gripModePending
+    || (!objectDetectionOn && armed === false);
+  const segmentationButton = $('segmentationMode');
+  segmentationButton.textContent = 'Segmentation: ' + (segmentationOn ? 'on' : 'off');
+  segmentationButton.setAttribute('aria-pressed', String(segmentationOn));
+  segmentationButton.disabled = !segmentation || !connected || gripModePending
+    || (!segmentationOn && (armed === false || jawsHomingRunning()));
+  const vlaButton = $('vlaMode');
+  vlaButton.textContent = 'VLA Pi0.5: ' + (vlaOn ? 'on' : 'off');
+  $('vlaTest').disabled = !vlaGrip?.node || !connected || gripModePending
+    || !!vlaGrip.testing || vlaOn;
+  vlaButton.setAttribute('aria-pressed', String(vlaOn));
+  vlaButton.disabled = !vlaGrip?.node || !connected || gripModePending
+    || (!vlaOn && armed === false);
+  const status = $('gripperModeStatus');
+  if (objectDetectionOn) {
+    status.textContent = `${vision.state}: ${vision.message || ''}`;
+  } else if (segmentationOn) {
+    status.textContent = `${segmentation.state}: ${segmentation.message || ''}`;
+  } else if (vlaOn || vlaGrip?.testing || ['loading', 'tested', 'error'].includes(vlaGrip?.state)) {
+    status.textContent = `${vlaGrip.state}: ${vlaGrip.message || ''}`;
+  } else if (jaws?.model_error) {
+    status.textContent = jaws?.model_error
+      ? `Segmentation unavailable: ${jaws.model_error}` : vlaGrip.message;
+  } else {
+    status.textContent = 'Grip modes are off.';
+  }
+  const vlaLog = $('vlaGripLog');
+  const log = vlaGrip?.log || [];
+  vlaLog.textContent = log.slice(-18).join('\n');
+  const intentPanel = $('gripIntentPanel');
+  intentPanel.hidden = !(vlaGrip?.node || vlaOn);
+  if (!intentPanel.hidden) {
+    const intent = vlaGrip.intent || (vlaGrip.state === 'holding' ? 'hold' : 'idle');
+    intentPanel.className = `grip-intent ${intent}`;
+    const visual = intent === 'close' ? ['▶', 'GRAB'] : intent === 'open' ? ['↩', 'RETRACT']
+      : intent === 'hold' ? ['●', 'HOLD'] : ['■', vlaGrip.state === 'tested' ? 'TEST OK' : 'READY'];
+    $('gripIntentIcon').textContent = visual[0];
+    $('gripIntentLabel').textContent = visual[1];
+    $('gripCurrentDeg').textContent = Number.isFinite(vlaGrip.current_deg) ? vlaGrip.current_deg.toFixed(1) : '–';
+    $('gripTargetDeg').textContent = Number.isFinite(vlaGrip.target_deg) ? vlaGrip.target_deg.toFixed(1) : '–';
+    $('gripSpeedDeg').textContent = Number.isFinite(vlaGrip.speed_deg_s) ? vlaGrip.speed_deg_s.toFixed(1) : '–';
+  }
+  status.className = 'hint ' + (objectDetectionOn && vision.state === 'done'
+    || segmentationOn && segmentation.state === 'holding'
+    || vlaOn && vlaGrip.state === 'running' ? 'ok' : 'muted');
+}
+
+async function testVlaGrip() {
+  if ($('vlaTest').disabled) return;
+  gripModePending = true;
   renderGrip();
   try {
-    await post('/api/jaws/grip', {enable});
+    await post('/api/gripper/vla-test', {});
     await poll();
   } finally {
-    gripPending = false;
+    gripModePending = false;
+    renderGrip();
+  }
+}
+
+async function toggleGripMode(mode) {
+  if (gripModePending) return;
+  const enable = mode === 'object_detection' ? !vision?.enabled
+    : mode === 'segmentation' ? !jaws?.grip?.enabled : !vlaGrip?.enabled;
+  if (enable) stopJog();
+  gripModePending = true;
+  renderGrip();
+  try {
+    await post('/api/gripper/mode', {mode, enable});
+    await poll();
+  } finally {
+    gripModePending = false;
     renderGrip();
   }
 }
@@ -1437,6 +1675,19 @@ async function toggleGrip() {
 function toggleJawsOverlay() {
   jawsOverlayOn = !jawsOverlayOn;
   renderJawsOverlay();
+}
+
+async function toggleJawsSegmentation() {
+  if (!jaws?.node || jawsSegmentationPending) return;
+  jawsSegmentationPending = true;
+  renderJawsOverlay();
+  try {
+    await post('/api/jaws/segmentation', {enable: !jaws.visual_segmentation});
+    await poll();
+  } finally {
+    jawsSegmentationPending = false;
+    renderJawsOverlay();
+  }
 }
 
 async function jawsHome() {
@@ -1844,7 +2095,11 @@ let gripperPending = false;
 
 function renderGripper() {
   const gripper = config.gripper;
-  $('gripperCard').hidden = !gripper;
+  $('gripperManualPanel').hidden = !gripper;
+  $('gripperCard').hidden = !gripper && !vision?.node && !jaws?.grip && !vlaGrip?.node
+    && !config.gripper_models;
+  renderGrip();
+  renderGripperModels();
   if (!gripper) return;
   $('gripperActual').textContent = gripper.opening_mm == null || !connected
     ? '–' : gripper.opening_mm.toFixed(1);
@@ -2449,6 +2704,7 @@ async function poll() {
     const numbered = Array.isArray(s.cameras);
     renderVision(s.vision);
     jaws = s.jaws?.node ? s.jaws : null;
+    vlaGrip = s.vla_grip?.node ? s.vla_grip : null;
     $('cameraViews').hidden = numbered;
     $('cameras').hidden = !numbered;
     $('cameraEmpty').hidden = !numbered || s.cameras.length > 0;
@@ -2556,6 +2812,14 @@ async function poll() {
     stopJog();
     invalidatePlan('Connection lost; reconnect and preview again.');
   }
+}
+// Gripper is a first-class workspace card, kept above the Motion controls.
+const gripperCard = $('gripperCard');
+const motionPanel = $('motionPanel');
+const leftDock = $('leftDock');
+if (gripperCard && motionPanel && leftDock) {
+  gripperCard.className = 'panel-subsection card workspace-panel gripper-standalone';
+  leftDock.insertBefore(gripperCard, motionPanel);
 }
 setInterval(poll, 200);
 poll();

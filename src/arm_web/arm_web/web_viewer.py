@@ -88,6 +88,7 @@ from arm_web.tcp_planning import (POSITION_TOLERANCE_M, TCP_JOG_SPEEDS, TCP_STEP
 from arm_web.joint_planning import (check_plan_start, joint_limits_from_urdf,
                                     validate_joint_goal)
 from arm_web.gamepad_settings import GamepadSettings
+from arm_web.gripper_models import GripperModels
 from arm_web.recording import EpisodeRecorder, joint_data, trajectory_data
 
 STATUS_TOPICS = {
@@ -282,6 +283,12 @@ class WebViewer(Node):
         self.tcps = TcpRegistry(tcp_storage_path)
         self.gamepad_settings = GamepadSettings(self.declare_parameter(
             'gamepad_storage_path', '~/.config/ros2_arm/gamepad/config.yaml').value)
+        recordings_root = self.declare_parameter(
+            'recordings_dir', os.path.abspath('Recordings')).value
+        vision_config = os.path.join(get_package_share_directory('arm_vision'), 'config')
+        self.gripper_models = GripperModels(self.declare_parameter(
+            'gripper_models_path', '~/.config/ros2_arm/gripper_models.json').value,
+            roots=(vision_config, recordings_root, os.getcwd()))
         self.store = StateStore()
         urdf = self.declare_parameter('robot_description', '').value
         self.robot_name, self.joint_limits = joint_limits_from_urdf(urdf)
@@ -346,6 +353,8 @@ class WebViewer(Node):
             self._on_vision_status, 10)
         self._vision_enable_client = self.create_client(
             SetBool, self.declare_parameter('vision_enable_service', '/grasp/enable').value)
+        self._vision_mode_client = self.create_client(
+            SetBool, self.declare_parameter('vision_mode_service', '/grasp/grip_mode').value)
         # Gripper jaw edges / camera homing from arm_vision's gripper_jaws node.
         self._jaws_state = {}
         self._jaws_stamp = None
@@ -354,13 +363,24 @@ class WebViewer(Node):
         self._jaws_clients = {name: self.create_client(Trigger, f'{jaws_ns}/{name}')
                               for name in ('home', 'abort')}
         self._jaws_grip_client = self.create_client(SetBool, f'{jaws_ns}/grip')
+        self._jaws_segmentation_client = self.create_client(SetBool, f'{jaws_ns}/segmentation')
+        self._vla_grip_status = {}
+        self._vla_grip_stamp = None
+        vla_ns = self.declare_parameter('vla_grip_ns', '/vla_grip').value.rstrip('/')
+        self.create_subscription(String, f'{vla_ns}/status', self._on_vla_grip_status, 10)
+        self._vla_grip_client = self.create_client(SetBool, f'{vla_ns}/enable')
+        self._vla_test_client = self.create_client(Trigger, f'{vla_ns}/test')
+        model_qos = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
+        self._jaw_model_pub = self.create_publisher(String, f'{jaws_ns}/model_config', model_qos)
+        self._vision_model_pub = self.create_publisher(String, '/grasp/model_config', model_qos)
+        self._vla_model_pub = self.create_publisher(String, f'{vla_ns}/model_config', model_qos)
+        self._publish_gripper_models(self.gripper_models.snapshot()['models'])
         recording_topics = {**topics, 'joints': 'joint_states',
                             'actions': ['jog', 'joint_command', 'joint_trajectory']}
         if self.require_scene_ready:
             recording_topics['controller_reference'] = '/gazebo_arm_controller/controller_state'
         self.recorder = EpisodeRecorder(
-            self.declare_parameter('recordings_dir', os.path.abspath('Recordings')).value,
-            self.joint_limits, recording_topics,
+            recordings_root, self.joint_limits, recording_topics,
             self.get_logger().error)
         self.create_subscription(JointState, 'joint_states', self._record_joints, 10)
         if self.require_scene_ready:
@@ -503,10 +523,133 @@ class WebViewer(Node):
             return False, f'gripper_jaws node not running ({client.srv_name} not available)'
         if enable:
             self._invalidate_plan()
-        res = self._wait_future(client.call_async(SetBool.Request(data=enable)), 5.0)
+        res = self._wait_future(client.call_async(SetBool.Request(data=enable)), 60.0)
         if res is None:
             return False, 'timeout waiting for the gripper_jaws node'
         return bool(res.success), res.message
+
+    def jaws_segmentation(self, body):
+        enable = body.get('enable') if isinstance(body, dict) else None
+        if not isinstance(enable, bool):
+            raise ValueError('enable must be true or false')
+        client = self._jaws_segmentation_client
+        if not client.service_is_ready():
+            return False, f'gripper_jaws node not running ({client.srv_name} not available)'
+        res = self._wait_future(client.call_async(SetBool.Request(data=enable)), 60.0)
+        if res is None:
+            return False, 'timeout waiting for jaws segmentation'
+        return bool(res.success), res.message
+
+    def _on_vla_grip_status(self, message):
+        try:
+            state = json.loads(message.data)
+        except ValueError:
+            return
+        if isinstance(state, dict):
+            self._vla_grip_status = state
+            self._vla_grip_stamp = time.monotonic()
+
+    def vla_grip_snapshot(self):
+        if self._vla_grip_stamp is None or time.monotonic() - self._vla_grip_stamp >= CAMERA_STALE_S:
+            return {'node': False}
+        return {**self._vla_grip_status, 'node': True}
+
+    def _set_vla_grip(self, enable, timeout=5.0):
+        client = self._vla_grip_client
+        if not client.service_is_ready():
+            return False, f'VLA Pi0.5 node not running ({client.srv_name} not available)'
+        res = self._wait_future(client.call_async(SetBool.Request(data=enable)), timeout)
+        if res is None:
+            return False, 'timeout waiting for the VLA Pi0.5 node'
+        return bool(res.success), res.message
+
+    def _set_object_detection(self, enable, timeout=5.0):
+        client = self._vision_mode_client
+        if not client.service_is_ready():
+            return False, f'Object detection node not running ({client.srv_name} not available)'
+        res = self._wait_future(client.call_async(SetBool.Request(data=enable)), timeout)
+        if res is None:
+            return False, 'timeout waiting for the Object detection node'
+        return bool(res.success), res.message
+
+    def test_vla_grip(self):
+        client = self._vla_test_client
+        if not client.service_is_ready():
+            return False, f'VLA Pi0.5 node not running ({client.srv_name} not available)'
+        res = self._wait_future(client.call_async(Trigger.Request()), 5.0)
+        if res is None:
+            return False, 'timeout waiting for the VLA Pi0.5 test service'
+        return bool(res.success), res.message
+
+    def _publish_gripper_models(self, models):
+        self._jaw_model_pub.publish(String(data=json.dumps({
+            'seg_model': models['segmentation_model'],
+            'fastsam_model': models['object_model'],
+            'fast_speed_deg_s': models['segmentation_fast_speed_deg_s'],
+            'slow_speed_deg_s': models['segmentation_slow_speed_deg_s'],
+        })))
+        self._vision_model_pub.publish(String(data=json.dumps({
+            'model': models['detection_model'],
+            'prompts': models['detection_prompts'],
+        })))
+        self._vla_model_pub.publish(String(data=json.dumps({
+            'model_python': models['vla_model_python'],
+            'checkpoint': models['vla_checkpoint'],
+            'close_speed_deg_s': models['vla_close_speed_deg_s'],
+            'open_speed_deg_s': models['vla_open_speed_deg_s'],
+            'max_step_deg': models['vla_max_step_deg'],
+            'smoothing_frames': models['vla_smoothing_frames'],
+            'stop_on_contact': models['vla_stop_on_contact'],
+        })))
+
+    def save_gripper_models(self, body):
+        requested = self.gripper_models.validate(body.get('models'))
+        current = self.gripper_models.snapshot()['models']
+        path_fields = {'segmentation_model', 'object_model', 'detection_model',
+                       'detection_prompts', 'vla_model_python', 'vla_checkpoint'}
+        paths_changed = any(requested[name] != current[name] for name in path_fields)
+        if paths_changed and (self.jaws_snapshot().get('grip') or {}).get('enabled'):
+            result = self.jaws_grip({'enable': False})
+            if not result[0]:
+                return result
+        if paths_changed and self.vla_grip_snapshot().get('enabled'):
+            result = self._set_vla_grip(False)
+            if not result[0]:
+                return result
+        if paths_changed and self.vision_snapshot().get('enabled'):
+            result = self._set_object_detection(False)
+            if not result[0]:
+                return result
+        models = self.gripper_models.save(requested)
+        self._publish_gripper_models(models)
+        return True, 'Gripper models saved. Enable a mode to load them.', {'models': models}
+
+    def set_gripper_mode(self, body):
+        mode, enable = body.get('mode'), body.get('enable')
+        if mode not in ('object_detection', 'segmentation', 'vla_pi05') or not isinstance(enable, bool):
+            raise ValueError(
+                'mode must be object_detection, segmentation or vla_pi05, with boolean enable')
+        if enable and self.stopped():
+            return False, STOPPED_MESSAGE
+        if enable:
+            if mode != 'object_detection' and self.vision_snapshot().get('enabled'):
+                other = self._set_object_detection(False)
+                if not other[0]:
+                    return other
+            if mode != 'segmentation' and (self.jaws_snapshot().get('grip') or {}).get('enabled'):
+                other = self.jaws_grip({'enable': False})
+                if not other[0]:
+                    return other
+            if mode != 'vla_pi05' and self.vla_grip_snapshot().get('enabled'):
+                other = self._set_vla_grip(False)
+                if not other[0]:
+                    return other
+            self._invalidate_plan()
+        if mode == 'object_detection':
+            return self._set_object_detection(enable)
+        if mode == 'segmentation':
+            return self.jaws_grip({'enable': enable})
+        return self._set_vla_grip(enable)
 
     def _record_status(self, key, value):
         self.store.update_status(key, value)
@@ -565,6 +708,7 @@ class WebViewer(Node):
             'jog_active': time.monotonic() < self._jog_until,
             'scene_ready': self.scene_ready,
             'gripper': self._gripper_state(),
+            'gripper_models': self.gripper_models.snapshot(),
             'banana': banana,
             'rubik_start_targets_mm': rubik_start_targets(banana),
             'rubik_reset_available': reset is not None and reset.service_is_ready(),
@@ -1518,6 +1662,7 @@ def make_handler(node, page_path):
                 snap['recording'] = node.recorder.snapshot()
                 snap['vision'] = node.vision_snapshot()
                 snap['jaws'] = node.jaws_snapshot()
+                snap['vla_grip'] = node.vla_grip_snapshot()
                 self._send(200, json.dumps(snap))
             elif path == '/api/board_config':
                 ok, message, extra = node.board_config()
@@ -1575,7 +1720,7 @@ def make_handler(node, page_path):
                 '/api/jog', '/api/goto', '/api/execute', '/api/joy', '/api/home',
                 '/api/set_zero', '/api/stop', '/api/unlock', '/api/motors',
                 '/api/tcp/step', '/api/tcp/jog', '/api/gripper', '/api/grip_force',
-                '/api/jaws/home', '/api/jaws/abort', '/api/jaws/grip')
+                '/api/jaws/home', '/api/jaws/abort', '/api/jaws/grip', '/api/gripper/mode')
             try:
                 length = int(self.headers.get('Content-Length') or 0)
                 body = json.loads(self.rfile.read(length) or b'{}')
@@ -1605,9 +1750,17 @@ def make_handler(node, page_path):
                 if not node._episode_gate.acquire(blocking=False):
                     return False, 'Wait for the episode reset or recording start to finish.'
                 try:
-                    status = node.recorder.start(body.get('task'), {
+                    purpose = body.get('purpose', 'training')
+                    configuration = {
                         **node.config(), 'robot_name': node.robot_name,
-                        'initial_status': node.store.snapshot()['status']})
+                        'initial_status': node.store.snapshot()['status']}
+                    if purpose == 'diagnostics':
+                        configuration['diagnostics'] = {
+                            'vision': node.vision_snapshot(),
+                            'jaws': node.jaws_snapshot(),
+                            'vla_grip': node.vla_grip_snapshot(),
+                        }
+                    status = node.recorder.start(body.get('task'), configuration, purpose)
                 finally:
                     node._episode_gate.release()
                 return True, 'Recording started.', {'recording': status}
@@ -1666,6 +1819,14 @@ def make_handler(node, page_path):
                 return node.jaws_call('abort')
             if path == '/api/jaws/grip':
                 return node.jaws_grip(body)
+            if path == '/api/jaws/segmentation':
+                return node.jaws_segmentation(body)
+            if path == '/api/gripper/mode':
+                return node.set_gripper_mode(body)
+            if path == '/api/gripper/vla-test':
+                return node.test_vla_grip()
+            if path == '/api/gripper/models':
+                return node.save_gripper_models(body)
             if path == '/api/board_config':
                 return node.push_board_config(body)
             return False, 'unknown endpoint'

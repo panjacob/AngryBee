@@ -9,12 +9,31 @@ from arm_vision.jaw_edges import (JawCalibration, JawTracker, learn, learn_templ
                                   load_calibration, load_recording, load_templates, measure,
                                   save_calibration)
 from arm_vision.jaw_homing import CameraHoming, HomingAborted
+from arm_vision.jaw_node import GripperJaws
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 RECORDING = os.path.join(ROOT, 'Recordings', '20261209T195652_971785Z_d4c876a8')
 KIWI = os.path.join(ROOT, 'Recordings', '20261209T200135_526845Z_9b673ce1')   # "Grip kiwi 2"
 BATTERY = os.path.join(ROOT, 'Recordings', '20261209T211924_681344Z_4bb90ab7')  # "Grip battery"
 CAL = JawCalibration(rows=(0.4, 0.85), center=(0.5, 0.0), px_per_deg=1.5)
+
+
+def test_segmentation_model_loads_only_when_enabled():
+    node = object.__new__(GripperJaws)
+    node._segmenter = None
+    node._segmenter_error = None
+    node._segment_params = ('jaw.pt', 'cuda:0', 0.4, 'sam.pt', 0.4)
+    calls = []
+
+    def load(*params):
+        calls.append(params)
+        return object()
+
+    node._load_segmenter = load
+    assert node._enable_segmenter()
+    assert calls == [node._segment_params]
+    assert node._enable_segmenter()
+    assert len(calls) == 1
 
 
 def jaws(gap, width=320, height=240, centre=160.0):

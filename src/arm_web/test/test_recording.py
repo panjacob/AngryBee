@@ -161,6 +161,16 @@ def test_gazebo_reference_is_sampled_separately_and_expires(recorder, monkeypatc
     assert samples[-1]['controller_reference'] is None
 
 
+def test_diagnostics_recording_purpose_is_persisted(recorder):
+    status = recorder.start('Inspect battery failure', {'simulation': False}, purpose='diagnostics')
+    assert status['purpose'] == 'diagnostics'
+    wait_for(recorder, lambda item: item['frames'] >= 1)
+    path = Path(status['path'])
+    recorder.stop()
+    metadata = json.loads((path / 'metadata.json').read_text())
+    assert metadata['purpose'] == 'diagnostics'
+
+
 def test_start_requires_description_camera_and_complete_fresh_joints(recorder, monkeypatch):
     for task in (None, '', ' ', 'x' * 2049):
         with pytest.raises(ValueError, match='task description'):

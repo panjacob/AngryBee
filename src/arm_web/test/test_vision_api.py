@@ -54,10 +54,14 @@ def make_node(tmp_path, client):
         _vision_status={}, _vision_status_stamp=None, _vision_enable_client=client,
         _jaws_state={}, _jaws_stamp=None, _jaws_clients={'home': JawsClient(), 'abort': JawsClient()},
         _jaws_grip_client=FakeClient(),
+        _vla_grip_status={}, _vla_grip_stamp=None, _vla_grip_client=FakeClient(),
+        _vision_mode_client=FakeClient(),
         stopped=lambda: False, _invalidate_plan=lambda: None,
         _wait_future=lambda future, timeout: future)
     for name in ('vision_snapshot', 'set_vision', '_on_vision_status',
-                 'jaws_snapshot', 'jaws_call', 'jaws_grip', '_on_jaws_state'):
+                 'jaws_snapshot', 'jaws_call', 'jaws_grip', '_on_jaws_state',
+                 '_on_vla_grip_status', 'vla_grip_snapshot', '_set_vla_grip',
+                 '_set_object_detection', 'set_gripper_mode'):
         setattr(node, name, getattr(WebViewer, name).__get__(node))
     return node
 
@@ -93,7 +97,9 @@ def test_state_reports_missing_grasp_node(api):
     request, _, _ = api
     code, _, body = request('/state')
     assert code == 200
-    assert json.loads(body)['vision'] == {'available': False, 'age_s': None, 'node': False}
+    state = json.loads(body)
+    assert state['vision'] == {'available': False, 'age_s': None, 'node': False}
+    assert state['vla_grip'] == {'node': False}
     assert request('/vision.jpg')[0] == 503
 
 
@@ -159,3 +165,23 @@ def test_grip_object_toggle(api):
     assert grip.requests == [True, False]
     grip.ready = False
     assert 'not running' in json.loads(request('/api/jaws/grip', {'enable': False})[2])['message']
+
+
+def test_gripper_modes_are_mutually_exclusive(api):
+    request, node, _ = api
+    code, _, body = request('/api/gripper/mode', {'mode': 'object_detection', 'enable': True})
+    assert code == 200 and json.loads(body)['message'] == 'enabled=True'
+    assert node._vision_mode_client.requests == [True]
+
+    node._on_vision_status(String(data=json.dumps({'enabled': True, 'state': 'approaching'})))
+    code, _, body = request('/api/gripper/mode', {'mode': 'vla_pi05', 'enable': True})
+    assert code == 200 and json.loads(body)['message'] == 'enabled=True'
+    assert node._vision_mode_client.requests == [True, False]
+    assert node._vla_grip_client.requests == [True]
+
+    node._on_vla_grip_status(String(data=json.dumps({'enabled': True, 'state': 'running'})))
+    code, _, body = request('/api/gripper/mode', {'mode': 'segmentation', 'enable': True})
+    assert code == 200 and json.loads(body)['message'] == 'enabled=True'
+    assert node._vla_grip_client.requests == [True, False]
+    assert node._jaws_grip_client.requests == [True]
+    assert request('/api/gripper/mode', {'mode': 'unknown', 'enable': True})[0] == 400

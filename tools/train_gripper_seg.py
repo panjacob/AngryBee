@@ -1,4 +1,4 @@
-"""Train only the two gripper-jaw classes (YOLO-seg) on the GPU and install arm_vision weights.
+r"""Train only the two gripper-jaw classes (YOLO-seg) on the GPU and install arm_vision weights.
 
     .venv-vision\Scripts\python.exe tools\train_gripper_seg.py [--model yolo11s-seg.pt] [--epochs 120]
 
@@ -74,7 +74,11 @@ def main(argv=None):
     parser.add_argument('--name', default='gripper_seg')
     parser.add_argument('--install', default=os.path.join(ROOT, 'src', 'arm_vision', 'config',
                                                           'gripper_seg.pt'),
-                        help="copy best.pt here ('' = do not install)")
+                        help="copy an accepted best.pt here ('' = do not install)")
+    parser.add_argument('--min-mask-map', type=float, default=0.90,
+                        help='do not install below this mask mAP50-95')
+    parser.add_argument('--max-p95-deg', type=float, default=3.0,
+                        help='do not install above this p95 jaw-opening error in validation')
     parser.add_argument('--eval-only', metavar='WEIGHTS', help='skip training, evaluate WEIGHTS')
     parser.add_argument('--export', choices=['onnx', 'engine'], help='also export the model')
     args = parser.parse_args(argv)
@@ -113,13 +117,23 @@ def main(argv=None):
             val_recordings = [os.path.join(ROOT, 'Recordings', s['recording'])
                               for s in json.load(f) if s.get('split') == 'val']
     device = 'cpu' if args.device == 'cpu' else f'cuda:{args.device}'
+    opening_report = {}
     if val_recordings:
         print('jaw opening, model vs classical on the validation recordings:')
-        evaluate(best, val_recordings, device)
+        opening_report = evaluate(best, val_recordings, device)
 
-    if args.install:
+    mask_map = float(metrics.seg.map)
+    p95_errors = [value['p95_err_deg'] for value in opening_report.values()
+                  if np.isfinite(value['p95_err_deg'])]
+    accepted = mask_map >= args.min_mask_map and all(
+        error <= args.max_p95_deg for error in p95_errors)
+    if args.install and accepted:
         shutil.copy2(best, args.install)
         print('installed', args.install)
+    elif args.install:
+        print(f'NOT installed: mask mAP50-95 {mask_map:.3f} (requires {args.min_mask_map:g}) '
+              f'and p95 opening errors {p95_errors or "unavailable"} '
+              f'(each must be <= {args.max_p95_deg:g} deg)')
     if args.export:
         print('exported', YOLO(best).export(format=args.export, imgsz=args.imgsz, half=True,
                                             device=args.device))

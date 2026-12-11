@@ -328,7 +328,7 @@ def _launch(context):
         ))
 
     if cameras_enabled and not gazebo:
-        # Jaw edges in the wrist camera (dashboard overlay) and camera homing of the gripper.
+        # Jaw edges in the wrist camera (dashboard overlay), with lazy Segmentation grip mode.
         grasp_actions.append(_py_node(
             package='arm_vision',
             executable='gripper_jaws',
@@ -343,6 +343,23 @@ def _launch(context):
                                              value_type=str),
                 'fastsam_model': ParameterValue(LaunchConfiguration('gripper_fastsam_model'),
                                                 value_type=str),
+            }],
+            output='screen',
+        ))
+        # Pi0.5 starts in a separate Python environment and controls only joint4 on enable.
+        grasp_actions.append(_py_node(
+            package='arm_vision',
+            executable='vla_grip',
+            name='vla_grip',
+            parameters=[{
+                'image_topic': ('/camera_1/image_raw/compressed' if config
+                                else '/camera/image_raw/compressed'),
+                'bridge_ns': controller_ns,
+                'model_python': LaunchConfiguration('vla_model_python'),
+                'checkpoint': LaunchConfiguration('vla_checkpoint'),
+                'task': LaunchConfiguration('vla_task'),
+                'max_step_deg': ParameterValue(LaunchConfiguration('vla_max_step_deg'),
+                                              value_type=float),
             }],
             output='screen',
         ))
@@ -515,12 +532,23 @@ def generate_launch_description():
         DeclareLaunchArgument('grasp_prompts', default_value='kiwi,kiwi fruit',
                               description='Comma-separated object names for YOLO-World'),
         DeclareLaunchArgument('grasp_web_port', default_value='8090'),
-        DeclareLaunchArgument('gripper_seg_model', default_value='',
-                              description='Trained jaw segmentation model for the wrist camera, '
-                                          'e.g. gripper_seg.pt (empty = classical jaw edges)'),
+        DeclareLaunchArgument('gripper_seg_model', default_value='gripper_seg.pt',
+                              description='Trained jaw segmentation model for the wrist camera '
+                                          '(empty = classical jaw edges)'),
         DeclareLaunchArgument('gripper_fastsam_model', default_value='FastSAM-s.pt',
                               description='FastSAM weights for arbitrary object masks; relative = '
                                           'arm_vision config; requires gripper_seg_model'),
         DeclareLaunchArgument('gripper_seg_device', default_value='cuda:0'),
+        DeclareLaunchArgument('vla_model_python',
+                              default_value='.venv-vla/Scripts/python.exe',
+                              description='Python executable in the LeRobot Pi0.5 environment'),
+        DeclareLaunchArgument(
+            'vla_checkpoint',
+            default_value='Recordings/runs/hardware_pi05/checkpoints/last/pretrained_model',
+            description='Local Pi0.5 checkpoint for hardware gripper control'),
+        DeclareLaunchArgument('vla_task',
+                              default_value='Pick up the object between the gripper jaws.'),
+        DeclareLaunchArgument('vla_max_step_deg', default_value='1.5',
+                              description='Maximum joint4 movement per Pi0.5 decision'),
         OpaqueFunction(function=_launch),
     ])

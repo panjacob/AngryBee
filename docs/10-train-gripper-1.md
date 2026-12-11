@@ -135,7 +135,9 @@ object class unless a narrow class is actually required.
 | `--imgsz` | 640 | matches the camera width |
 | `--batch` | 16 | ≈ 6 GB of GPU memory |
 | `--device` | 0 | GPU index |
-| `--install` | `src/arm_vision/config/gripper_seg.pt` | where `best.pt` is copied |
+| `--install` | `src/arm_vision/config/gripper_seg.pt` | copy accepted weights here |
+| `--min-mask-map` | 0.90 | reject lower mask mAP50-95 |
+| `--max-p95-deg` | 3.0 | reject higher p95 validation jaw-angle error |
 | `--eval-only W` | | skip training, evaluate weights `W` |
 | `--export` | | `onnx` or `engine` (TensorRT) as well |
 
@@ -165,6 +167,11 @@ After training, the script:
 | `p95_err_deg` | < 3° |
 | `closed_gap_px_p95` | gap the model reads when the jaws are closed. Set `closed_px` in `GripperSegmenter` slightly above it. |
 
+The accepted current jaw checkpoint produced: mask mAP50 **1.000**, mAP50-95 **0.966**,
+242/242 jaws found, median angle error **0.80°** and p95 error **2.18°**. The 658-image train
+set and 121-image val set contain jaws only. FastSAM is evaluated separately on occupied and
+empty grip frames.
+
 Also look at predictions on recordings that are not in the dataset, for example Grip2 and Grip3:
 
 ```powershell
@@ -173,9 +180,15 @@ Also look at predictions on recordings that are not in the dataset, for example 
 
 ## 10.8 Deploy
 
-1. `best.pt` is copied to `src/arm_vision/config/gripper_seg.pt`. Put the pretrained
-   `FastSAM-s.pt` in the same directory. `colcon build --merge-install --packages-select arm_vision`
-   installs both with `config/*`.
+1. `best.pt` is copied to `src/arm_vision/config/gripper_seg.pt`. Download FastSAM once and put
+   it beside the jaw weights:
+
+   ```powershell
+   .venv-vision\Scripts\python.exe -c "from ultralytics import FastSAM; FastSAM('FastSAM-s.pt')"
+   Move-Item FastSAM-s.pt src\arm_vision\config\FastSAM-s.pt
+   ```
+
+   `colcon build --merge-install --packages-select arm_vision` installs both with `config/*`.
 2. Install `torch` (cu128) and `ultralytics` into the Python that runs ROS. Alternatively,
    export the jaw model to ONNX; FastSAM still needs its own runtime.
 3. Launch:
@@ -185,16 +198,19 @@ Also look at predictions on recordings that are not in the dataset, for example 
        gripper_fastsam_model:=FastSAM-s.pt gripper_seg_device:=cuda:0
    ```
 
-The startup log reports `detector: model` and `objects: FastSAM`. If the jaw model fails, the
-node uses the classical tracker. If FastSAM alone fails, jaw measurement continues without an
-object mask. `auto_grip` treats `model` measurements like the classical `gap` source.
+These are the default launch models, so the normal hardware command already enables them; use
+`gripper_seg_model:=''` to force the classical detector. The startup log reports `detector:
+model` and `objects: FastSAM`. If the jaw model fails, the node uses the classical tracker. If
+FastSAM alone fails, jaw measurement continues without an object mask. `auto_grip` treats
+`model` measurements like the classical `gap` source.
 
 ## 10.9 Limitations and next steps
 
 - FastSAM can return the background for a point that falls on an empty, uniform gap. Rejecting
   masks that cover the image borders prevents the common case; test empty and occupied frames.
-- FastSAM does not classify the object. That is an advantage for arbitrary gripping, but a
-  semantic task still needs YOLO-World or another classifier separately.
+- FastSAM does not classify the object or distinguish a hand from an object. That is useful for
+  arbitrary gripping, but semantic naming still needs YOLO-World or another classifier, and
+  hands can be segmented while approaching an object.
 - The jaw labels come from the classical tracker, so the model can reproduce its errors. Improve
   the jaw annotations by hand only if the previews show bad jaw geometry.
 - The angle still depends on `px_per_deg`. Re-learn it after mechanical changes to the gripper.
