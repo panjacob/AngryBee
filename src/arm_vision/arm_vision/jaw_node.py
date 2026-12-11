@@ -1,7 +1,9 @@
 """gripper_jaws: wrist camera -> gripper jaw edges, jaw opening, camera homing of the gripper joint.
 
 The calibration (config/gripper_jaws.yaml) is learned from a recording of the gripper opening and
-closing: ``ros2 run arm_vision learn_gripper_jaws <recording dir>``.
+closing: ``ros2 run arm_vision learn_gripper_jaws <recording dir>``. With the parameter seg_model
+(e.g. gripper_seg.pt, see docs/10-train-gripper-1.md) the jaws and the object are found by a
+trained segmentation model on the GPU instead; if it cannot be loaded the classical tracker is used.
 
   sub  <image_topic>            sensor_msgs/CompressedImage  wrist camera (camera 1)
   sub  /joint_states            sensor_msgs/JointState       motor position of the gripper joint
@@ -17,6 +19,7 @@ closing: ``ros2 run arm_vision learn_gripper_jaws <recording dir>``.
 
 import json
 import math
+import os
 import threading
 import time
 from collections import deque
@@ -33,7 +36,7 @@ from std_msgs.msg import Bool, String
 from std_srvs.srv import SetBool, Trigger
 
 from .auto_grip import AutoGrip
-from .jaw_edges import JawTracker, load_calibration, load_templates
+from .jaw_edges import JawTracker, default_calibration_path, load_calibration, load_templates
 from .jaw_homing import CameraHoming, HomingAborted, wait_until
 
 
@@ -70,6 +73,9 @@ class GripperJaws(Node):
         self._grip_zeros = 0                     # zero-velocity jog messages still to send
         self._grip_stale_s = float(param('grip_stale_s', 0.5))
         self._tracker = JawTracker(self._cal, self._templates)
+        self._segmenter = self._load_segmenter(
+            param('seg_model', ''), param('seg_device', 'cuda:0'), float(param('seg_conf', 0.4)),
+            param('fastsam_model', ''), float(param('fastsam_conf', 0.4)))
 
         self._lock = threading.Lock()
         self._cond = threading.Condition(self._lock)
@@ -105,8 +111,31 @@ class GripperJaws(Node):
         self.create_timer(1.0 / rate, self._publish, callback_group=other)
         self.create_timer(1.0 / float(param('grip_rate', 20.0)), self._grip_tick,
                           callback_group=grip)
+        if self._segmenter is not None and self._segmenter.fastsam_error:
+            self.get_logger().warning(f'FastSAM not loaded ({self._segmenter.fastsam_error}): '
+                                      'jaw model still active, objects will not be segmented')
         self.get_logger().info(
-            f'{self._joint} jaws from {self._image_topic}, {self._cal.px_per_deg:.3f} px/deg')
+            f'{self._joint} jaws from {self._image_topic}, {self._cal.px_per_deg:.3f} px/deg, '
+            f'detector: {"model" if self._segmenter else "classical"}, '
+            f'objects: {"FastSAM" if self._segmenter and self._segmenter.fastsam else "none"}')
+
+    def _load_segmenter(self, path, device, conf, fastsam_path, fastsam_conf):
+        """GripperSegmenter; relative model paths resolve next to the calibration."""
+        if not path:
+            return None
+        config_dir = os.path.dirname(self._cal_path or default_calibration_path())
+        if not os.path.isabs(path):
+            path = os.path.join(config_dir, path)
+        if fastsam_path and not os.path.isabs(fastsam_path):
+            fastsam_path = os.path.join(config_dir, fastsam_path)
+        try:
+            from .gripper_seg import GripperSegmenter  # noqa: PLC0415 - needs torch
+            return GripperSegmenter(path, self._cal, device=device, conf=conf,
+                                    fastsam_path=fastsam_path, fastsam_conf=fastsam_conf)
+        except Exception as exc:  # noqa: BLE001 - missing torch / CUDA / file: fall back
+            self.get_logger().error(f'segmentation model {path} not loaded ({exc}): '
+                                    'using the classical jaw tracker')
+            return None
 
     # ------------------------------------------------------------------ inputs
 
@@ -114,7 +143,10 @@ class GripperJaws(Node):
         image = cv2.imdecode(np.frombuffer(msg.data, np.uint8), cv2.IMREAD_COLOR)
         if image is None:
             return
-        result = self._tracker.update(image, self._motor_deg)
+        if self._segmenter is not None:
+            result = self._segmenter.measure(image)
+        else:
+            result = self._tracker.update(image, self._motor_deg)
         now = time.monotonic()
         with self._cond:
             self._measurement, self._stamp = result, now
@@ -150,6 +182,7 @@ class GripperJaws(Node):
             'calibration_size': list(self._cal.image_size),
             'closing_deficit_deg': (self._cal.learned or {}).get('closing_deficit_deg'),
             'templates': self._templates is not None,
+            'detector': 'model' if self._segmenter else 'classical',
             'homing': {**homing, 'available': self._homing_available()},
             'grip': grip,
         })
@@ -158,8 +191,11 @@ class GripperJaws(Node):
     def _set_homing(self, state, message, **extra):
         with self._lock:
             self._homing.update(state=state, message=message, time=time.time(), **extra)
-        log = self.get_logger().error if state == 'failed' else self.get_logger().info
-        log(f'camera homing {state}: {message}')
+        # rclpy forbids changing the severity at one call site: separate calls.
+        if state == 'failed':
+            self.get_logger().error(f'camera homing {state}: {message}')
+        else:
+            self.get_logger().info(f'camera homing {state}: {message}')
 
     # ------------------------------------------------------------------ services
 

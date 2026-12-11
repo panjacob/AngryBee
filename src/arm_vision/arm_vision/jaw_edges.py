@@ -97,7 +97,8 @@ class JawMeasurement:
             'jaw_deg': None if self.jaw_deg is None else round(self.jaw_deg, 2),
             'closed': self.closed,
             'rows': [self.rows_valid, self.rows_total],
-            'edges': [[int(y), round(l, digits), round(r, digits)] for y, l, r in self.edges[::every]],
+            'edges': [[int(y), round(float(l), digits), round(float(r), digits)]
+                      for y, l, r in self.edges[::every]],
             'image': list(self.image_size),
             'source': self.source,
             'shape_ok': self.shape_ok,
@@ -144,6 +145,9 @@ def measure_row(row, cx, cal, bright, width):
         b += 1
     if a <= 2 or b >= width - 3:
         return None                              # not bounded by both jaws (above the tips)
+    if b - a > 12:
+        # Wide gap: uneven lighting makes the background here dimmer than the brightest level.
+        bright = min(bright, float(np.median(row[a + 4:b - 3])))
     a2, b2 = max(0, a - 3), min(width, b + 4)
     weight = np.clip((row[a2:b2] - dark) / (bright - dark), 0.0, 1.0)
     gap = float(weight.sum())
@@ -363,7 +367,7 @@ class JawTemplates:
             if 0 < j < len(r) - 1:                       # sub-pixel peak
                 den = r[j - 1] - 2.0 * r[j] + r[j + 1]
                 if den < 0:
-                    shift += 0.5 * (r[j - 1] - r[j + 1]) / den
+                    shift += float(0.5 * (r[j - 1] - r[j + 1]) / den)
             best = (float(r[j]), k, shift)
         return best
 
@@ -429,13 +433,16 @@ def _jaw_patches(value, result, cal, rim=2):
     a, b = cal.center
     left_half = xs < (a + b * ys / height) * width
     out = []
+    # The lit inner face of an open jaw is bright: look past it for the dark jaw body.
+    reach = max(8, int(round(0.06 * width)))
     for side, half in (('L', left_half), ('R', ~left_half)):
         votes = []
         for y, l, r in result.edges:
-            for offset in range(2, 8):
+            for offset in range(2, reach):
                 x = int(round(l)) - offset if side == 'L' else int(round(r)) + offset
                 if 0 <= x < width and labels[y, x] and half[y, x]:
                     votes.append(labels[y, x])
+                    break
         if not votes:
             return None
         jaw = (labels == np.bincount(votes).argmax()) & half
@@ -505,7 +512,9 @@ def detect_object(image, result, cal, min_area=0.03, jaws=None):
     hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
     hue, sat, val = (hsv[:, :, c].astype(np.int16) for c in range(3))
     background = float(np.median(val[:max(1, height // 5)]))
-    found = (val < 0.75 * background) | (sat > 90)
+    # Warm light tints the whole background, so saturation counts only well above its own.
+    background_sat = float(np.median(sat[:max(1, height // 5)]))
+    found = (val < 0.75 * background) | (sat > max(90.0, background_sat + 50.0))
     skin = (((hue <= 25) | (hue >= 170)) & (sat >= 30) & (sat <= 150) & (val >= 0.28 * background))
     found[bottom:] = False
     corridor = np.zeros((height, width), bool)
@@ -715,8 +724,12 @@ def _fit_line(x, y):
     return float(slope), float(intercept)
 
 
-def learn(frames, degrees, joint='joint4', base=None, info=None):
-    """Learn a JawCalibration from frames of a full open/close move and the joint per frame."""
+def learn(frames, degrees, joint='joint4', base=None, info=None, px_per_deg=None):
+    """Learn a JawCalibration from frames of a full open/close move and the joint per frame.
+
+    px_per_deg: use this scale instead of fitting it (a recording without a clean move, e.g.
+    gripping objects: only the band, the centre line and the templates are learned from it).
+    """
     base = base or JawCalibration()
     height, width = frames[0].shape[:2]
     degrees = np.asarray(degrees, float)
@@ -768,11 +781,14 @@ def learn(frames, degrees, joint='joint4', base=None, info=None):
     fits = {}
     for name, sign in (('opening', 1), ('closing', -1)):
         pick = usable & (np.sign(velocity) == sign)
-        if pick.sum() >= 5:
+        if px_per_deg is None and pick.sum() >= 5:
             fits[name] = _fit_line(degrees[pick], gaps[pick])
-    if not fits:
+    if px_per_deg is not None:
+        k = float(px_per_deg)
+    elif not fits:
         raise ValueError('not enough moving frames with open jaws to fit px_per_deg')
-    k = float(np.mean([slope for slope, _ in fits.values()]))
+    else:
+        k = float(np.mean([slope for slope, _ in fits.values()]))
     if k <= 0:
         raise ValueError(f'gap does not grow with {joint} (slope {k:.3f} px/deg)')
     cal.px_per_deg = round(k, 4)
@@ -819,12 +835,12 @@ def learn_templates(frames, cal, spacing=8.0):
     return JawTemplates.build(frames, results, value_cal, spacing=spacing)
 
 
-def learn_from_recording(directory, joint=None):
+def learn_from_recording(directory, joint=None, px_per_deg=None):
     """(calibration, gap per frame, JawTemplates) from a recording of a full open/close move."""
     frames, degrees, joint, meta = load_recording(directory, joint=joint)
     info = {'recording': os.path.basename(os.path.normpath(directory)),
             'task': meta.get('task', '')}
-    cal, gaps = learn(frames, degrees, joint, info=info)
+    cal, gaps = learn(frames, degrees, joint, info=info, px_per_deg=px_per_deg)
     return cal, gaps, learn_templates(frames, cal)
 
 
@@ -837,8 +853,11 @@ def main(argv=None):
     parser.add_argument('-o', '--output', default=None,
                         help='calibration YAML to write (default: print only)')
     parser.add_argument('--joint', default=None, help='gripper joint (default: the one that moved most)')
+    parser.add_argument('--px-per-deg', type=float, default=None,
+                        help='known gap growth per joint degree (skip fitting it, e.g. for a '
+                             'recording that only grips objects)')
     args = parser.parse_args(argv)
-    cal, gaps, templates = learn_from_recording(args.recording, args.joint)
+    cal, gaps, templates = learn_from_recording(args.recording, args.joint, args.px_per_deg)
     print(json.dumps(cal.to_dict(), indent=2))
     measured = int(np.isfinite(gaps).sum())
     print(f'measured {measured}/{len(gaps)} frames, '

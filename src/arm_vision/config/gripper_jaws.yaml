@@ -1,33 +1,33 @@
 # Gripper jaw edges in the wrist camera (arm_vision jaw_edges.py), learned from the
-# recording "Full move 0 to 100" (20261209T195652_971785Z_d4c876a8)
+# recording "Closed to open to closed 1" (20261210T204303_243625Z_5cc8499f)
 # with: ros2 run arm_vision learn_gripper_jaws <recording dir> [-o this file]
 # jaw_deg = gap_px / px_per_deg (0 = jaws touch). See learned: for what the recording showed.
-image_size: [320, 240]
-rows: [0.4042, 0.8542]
+image_size: [640, 480]
+rows: [0.4125, 0.8729]
 row_step: 2
-center: [0.42181, 0.0288]
+center: [0.53258, 0.02417]
 search: 0.02
 span: 0.35
 threshold: 0.25
 min_contrast: 40.0
 min_valid: 0.5
-px_per_deg: 1.518
+px_per_deg: 2.9173
 closed_px: 0.8
 joint: joint4
 templates: gripper_jaws_templates.npz
 learned:
-  recording: 20261209T195652_971785Z_d4c876a8
-  task: Full move 0 to 100
+  recording: 20261210T204303_243625Z_5cc8499f
+  task: Closed to open to closed 1
   joint: joint4
-  frames: 259
+  frames: 297
   joint_range_deg: [0.1, 99.9]
-  gap_at_open_px: 137.31
-  opening_px_per_deg: 1.56
-  opening_touch_deg: 11.28
-  closing_px_per_deg: 1.476
-  closing_touch_deg: -9.73
-  reversal_dead_zone_deg: 21.01
+  gap_at_open_px: 262.67
+  opening_px_per_deg: 3.1043
+  opening_touch_deg: 11.66
+  closing_px_per_deg: 2.7303
+  closing_touch_deg: -12.36
+  reversal_dead_zone_deg: 24.02
   gap_closed_at_start_px: 0.0
-  gap_after_closing_px: 5.31
-  closing_deficit_deg: 3.5
-  touch_after_closing_deg: -3.4
+  gap_after_closing_px: 6.58
+  closing_deficit_deg: 2.26
+  touch_after_closing_deg: -2.16

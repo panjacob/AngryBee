@@ -10,9 +10,4 @@ install(
 
 install(DIRECTORY config DESTINATION share/${PROJECT_NAME})
 
-install(
-  PROGRAMS scripts/attach_board.sh scripts/attach_camera.sh scripts/camera_driver.sh
-  DESTINATION lib/${PROJECT_NAME}
-)
-
 ament_package()

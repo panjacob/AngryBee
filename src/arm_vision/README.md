@@ -97,7 +97,7 @@ cameras enabled.
 ### Calibration from a recording
 
 The calibration in [config/gripper_jaws.yaml](config/gripper_jaws.yaml) was learned from the
-recording **Full move 0 to 100** (joint4 0 → 100° → 0):
+640×480 open/close recording `20261210T204303_243625Z_5cc8499f` (joint4 0 → open → 0):
 
 ```bash
 ros2 run arm_vision learn_gripper_jaws ~/ROS2/Recordings/<recording dir> -o src/arm_vision/config/gripper_jaws.yaml
@@ -108,19 +108,34 @@ The learner:
 1. Finds the gap column and the rows where both jaw faces are visible.
 2. Measures the gap in every frame.
 3. Fits gap(px) against joint4(°), using only the steady-speed parts of the opening and closing
-   moves.
+   moves. `--px-per-deg K` skips this fit, for recordings without a clean move.
 
 The recording showed:
 
 | finding | value |
 |---|---|
-| scale | ≈ 1.52 px of gap per joint4 degree (320×240 image) |
-| backlash | ≈ 21° of motor travel after a reversal before the jaws move |
-| at the start (0°) | jaws touching (gap 0 px) |
-| after closing back to 0° | gap 5.3 px ≈ **3.5° short of closed**; the jaws touch at about −3.4° |
+| scale | ≈ 2.92 px of gap per joint4 degree (640×480 image) |
+| band / centre line | rows 41–87 % of the height, gap centre x ≈ 0.53 × width |
+| after closing back to 0° | ≈ **2.3° short of closed**; the jaws touch at about −2.2° |
 
 So the commanded 0 does not close the gripper; the backlash depends on the direction of the
 last move.
+
+**The camera shifts between sessions.** A calibration learned in one session reads up to 10°
+(median) wrong on another session's recording. Re-learn after remounting the camera, or use the
+segmentation model below, which does not depend on a fixed band or centre line.
+
+### Learned segmentation model and FastSAM (GPU, optional)
+
+`gripper_jaws` can use a custom YOLO-seg jaw model (`jaw_left`, `jaw_right`) instead of the
+classical edges: `ros2 launch arm_start arm.launch.py gripper_seg_model:=gripper_seg.pt`.
+FastSAM-s is then prompted inside the measured jaw corridor and supplies a class-free `object`
+mask, without training an object class on this robot's few recordings. The gap is measured
+between the jaw masks and converted with `px_per_deg`; the state reports `detector: model` and
+`objects: FastSAM`. Relative model paths resolve to this package's config. If the jaw model
+cannot be loaded, the node logs an error and keeps the classical tracker; if only FastSAM
+fails, jaw measurement continues without object masks. The ROS Python needs `torch` (cu128 for
+RTX 50xx) and `ultralytics`. Training: [docs/10-train-gripper-1.md](../../docs/10-train-gripper-1.md).
 
 ### Gripped objects: jaw shape templates and object detection
 

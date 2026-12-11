@@ -13,12 +13,13 @@ sends it to the board. The joint limits (joints.jointN.min_deg/max_deg) of that 
 joint limits in every mode (web page, MoveIt, simulators); changes take effect on relaunch.
 A gamepad controls the simple simulator and hardware (browser -> /joy -> joy_teleop -> /jog).
 Gazebo supports previewed plans, joint jogging and STOP.
-MoveIt executes plans through /arm_controller/follow_joint_trajectory, served by the simulator
+MoveIt executes plans through /arm_controller/fjt, served by the simulator
 or, with use_hardware:=true, by the NanoBee bridge (planned at 0.1 speed scaling, 0.3 in sim).
 """
 
 import os
 import shlex
+import sys
 import uuid
 from pathlib import Path
 
@@ -42,14 +43,39 @@ from launch_ros.parameter_descriptions import ParameterValue
 from launch_ros.substitutions import FindPackagePrefix, FindPackageShare
 from moveit_configs_utils import MoveItConfigsBuilder
 
+IS_WINDOWS = sys.platform == 'win32'
+
+
+def _py_node(**kwargs):
+    """Node for a Python package. On Windows parameters bypass rclpy.init (see the runner)."""
+    if IS_WINDOWS:
+        runner = Path(__file__).with_name('windows_node_runner.py')
+        kwargs['prefix'] = f'"{Path(sys.executable).as_posix()}" "{runner.as_posix()}"'
+    return Node(**kwargs)
+
+
+def _is_wsl():
+    try:
+        return 'microsoft' in Path('/proc/version').read_text().lower()
+    except OSError:
+        return False
+
+
+# usbipd attach and driver scripts are only needed (and only work) inside WSL.
+IS_WSL = _is_wsl()
+
+
+def _workspace():
+    # <ws>/install/arm_start/share/arm_start, or <ws>/install/share/arm_start with --merge-install
+    share = Path(get_package_share_directory('arm_start')).resolve()
+    return next((p.parent for p in share.parents if p.name == 'install'), share.parents[3])
+
 
 def _board_config_path(configured):
     """NanoBee config.yaml edited on the web page; default: the workspace's NanoBee/ copy."""
     if configured:
         return os.path.abspath(os.path.expanduser(configured))
-    # <workspace>/install/arm_start/share/arm_start -> <workspace>
-    workspace = Path(get_package_share_directory('arm_start')).resolve().parents[3]
-    path = workspace / 'NanoBee' / 'NanoBeeDriver' / 'config.yaml'
+    path = _workspace() / 'NanoBee' / 'NanoBeeDriver' / 'config.yaml'
     return str(path) if path.is_file() else ''
 
 
@@ -94,8 +120,7 @@ def _launch(context):
     board_config = _board_config_path(LaunchConfiguration('board_config').perform(context))
     recordings_dir = LaunchConfiguration('recordings_dir').perform(context)
     if not recordings_dir:
-        recordings_dir = str(
-            Path(get_package_share_directory('arm_start')).resolve().parents[3] / 'Recordings')
+        recordings_dir = str(_workspace() / 'Recordings')
     recordings_dir = os.path.abspath(os.path.expanduser(recordings_dir))
     model = LaunchConfiguration('model')
     controller_ns = '/arm_gazebo' if gazebo else PythonExpression([
@@ -203,7 +228,7 @@ def _launch(context):
         name='attach_board',
         output='screen',
     )
-    bridge = Node(
+    bridge = _py_node(
         package='arm_nanobee_bridge',
         executable='nanobee_bridge',
         name='nanobee_bridge',
@@ -216,21 +241,22 @@ def _launch(context):
         actions=[
             attach_board,
             RegisterEventHandler(OnProcessExit(target_action=attach_board, on_exit=[bridge])),
-        ],
+        ] if IS_WSL else [bridge],
     )
 
-    # Camera: the node runs attach_camera.sh whenever the device is missing (start, replug, WSL
-    # restart): it loads the driver and attaches the USB camera to WSL, then the node opens it.
-    camera_node = Node(
+    # Camera: under WSL the node runs attach_camera.sh whenever the device is missing (start,
+    # replug, WSL restart): it loads the driver and attaches the USB camera, then the node opens it.
+    camera_setup = ParameterValue([
+        PathJoinSubstitution([FindPackagePrefix('arm_start'), 'lib', 'arm_start',
+                              'attach_camera.sh']),
+        ' ', LaunchConfiguration('camera_device'),
+        ' ', LaunchConfiguration('camera_usb_id')], value_type=str) if IS_WSL else ''
+    camera_node = _py_node(
         package='arm_camera',
         executable='camera_node',
         name='camera',
         parameters=[{'device': LaunchConfiguration('camera_device'),
-                     'setup_command': ParameterValue([
-                         PathJoinSubstitution([FindPackagePrefix('arm_start'), 'lib', 'arm_start',
-                                               'attach_camera.sh']),
-                         ' ', LaunchConfiguration('camera_device'),
-                         ' ', LaunchConfiguration('camera_usb_id')], value_type=str),
+                     'setup_command': camera_setup,
                      'width': ParameterValue(LaunchConfiguration('camera_width'), value_type=int),
                      'height': ParameterValue(LaunchConfiguration('camera_height'), value_type=int),
                      'exposure': ParameterValue(
@@ -242,25 +268,31 @@ def _launch(context):
         actions=[camera_node],
     )
 
-    # Second camera: phone through Telescope. WSL can't open Windows webcams, so the bridge runs on
-    # Windows (WSL interop) and serves the camera as MJPEG; camera2 reads it and retries until it's up.
+    # Second camera: phone through Telescope. Under WSL (which can't open Windows webcams) the bridge
+    # runs on Windows through WSL interop; on native Windows it runs here. Native Linux has no
+    # Windows camera: camera2_device must then be a stream URL. camera2 retries until it's up.
     use_camera2 = PythonExpression([
         "'", LaunchConfiguration('camera'), "' == 'true' and '",
         LaunchConfiguration('camera2'), "' == 'true'"])
+    bridge_script = PathJoinSubstitution(
+        [FindPackageShare('arm_camera'), 'windows', 'windows_camera_bridge.py'])
+    if IS_WINDOWS:
+        bridge_cmd = [sys.executable, bridge_script, '--camera',
+                      LaunchConfiguration('camera2_name'), '--host', '127.0.0.1']
+    else:
+        bridge_cmd = ['bash', '-c',
+                      'command -v py.exe >/dev/null || { echo "py.exe not found: needs WSL with '
+                      'Windows Python (or camera2_bridge:=false and start the bridge yourself)"; '
+                      'exit 1; }; exec py.exe "$(wslpath -w "$(realpath "$0")")" --camera "$1"',
+                      bridge_script, LaunchConfiguration('camera2_name')]
     camera2_bridge = ExecuteProcess(
-        cmd=['bash', '-c',
-             'command -v py.exe >/dev/null || { echo "py.exe not found: needs WSL with Windows '
-             'Python (or camera2_bridge:=false and start the bridge yourself)"; exit 1; }; '
-             'exec py.exe "$(wslpath -w "$(realpath "$0")")" --camera "$1"',
-             PathJoinSubstitution(
-                 [FindPackageShare('arm_camera'), 'windows', 'windows_camera_bridge.py']),
-             LaunchConfiguration('camera2_name')],
+        cmd=bridge_cmd,
         name='camera2_bridge',
         output='screen',
         condition=IfCondition(PythonExpression([
             use_camera2, " and '", LaunchConfiguration('camera2_bridge'), "' == 'true'"])),
     )
-    camera2_node = Node(
+    camera2_node = _py_node(
         package='arm_camera',
         executable='camera_node',
         name='camera2',
@@ -279,7 +311,7 @@ def _launch(context):
     if (IfCondition(LaunchConfiguration('grasp')).evaluate(context) and not gazebo
             and cameras_enabled):
         # Camera 1 (the wrist camera) looks at the gripper jaws.
-        grasp_actions.append(Node(
+        grasp_actions.append(_py_node(
             package='arm_vision',
             executable='grasp_node',
             name='grasp',
@@ -297,7 +329,7 @@ def _launch(context):
 
     if cameras_enabled and not gazebo:
         # Jaw edges in the wrist camera (dashboard overlay) and camera homing of the gripper.
-        grasp_actions.append(Node(
+        grasp_actions.append(_py_node(
             package='arm_vision',
             executable='gripper_jaws',
             name='gripper_jaws',
@@ -305,6 +337,12 @@ def _launch(context):
                 'image_topic': ('/camera_1/image_raw/compressed' if config
                                 else '/camera/image_raw/compressed'),
                 'bridge_ns': controller_ns,
+                'seg_model': ParameterValue(LaunchConfiguration('gripper_seg_model'),
+                                            value_type=str),
+                'seg_device': ParameterValue(LaunchConfiguration('gripper_seg_device'),
+                                             value_type=str),
+                'fastsam_model': ParameterValue(LaunchConfiguration('gripper_fastsam_model'),
+                                                value_type=str),
             }],
             output='screen',
         ))
@@ -316,7 +354,7 @@ def _launch(context):
             executable='move_group',
             name='move_group',
             parameters=[moveit_config.to_dict(), {
-                # All backends serve /arm_controller/follow_joint_trajectory.
+                # All backends serve /arm_controller/fjt.
                 'allow_trajectory_execution': True,
                 'use_sim_time': gazebo,
             }],
@@ -329,7 +367,7 @@ def _launch(context):
             remappings=description_remappings,
             parameters=[{'robot_description': robot_description, 'use_sim_time': gazebo}],
         ),
-        Node(
+        _py_node(
             package='arm_sim',
             executable='joint_simulator',
             name='arm_sim',
@@ -337,7 +375,7 @@ def _launch(context):
             condition=IfCondition(PythonExpression([
                 "'", use_hardware, "' != 'true' and ", str(not gazebo)])),
         ),
-        Node(
+        _py_node(
             package='arm_web',
             executable='web_viewer',
             name='web_viewer',
@@ -359,7 +397,7 @@ def _launch(context):
             }],
             output='screen',
         ),
-        Node(
+        _py_node(
             package='arm_teleop',
             executable='joy_teleop',
             name='joy_teleop',
@@ -384,8 +422,13 @@ def _launch(context):
 
 def _usb_camera(number, spec):
     device = spec.get('device') if isinstance(spec, dict) else None
-    if not isinstance(device, str) or not device.startswith('/dev/'):
-        raise ValueError(f'camera {number} needs a device path under /dev/')
+    valid = isinstance(device, str) and (
+        str(device).isdigit() if IS_WINDOWS else device.startswith('/dev/'))
+    if isinstance(device, int) and IS_WINDOWS:
+        device, valid = str(device), True
+    if not valid:
+        raise ValueError(f'camera {number} needs ' + (
+            'a DirectShow index (0, 1, ...)' if IS_WINDOWS else 'a device path under /dev/'))
     parameters = {'device': device}
     for key in ('width', 'height', 'fps', 'fourcc', 'exposure'):
         if key in spec:
@@ -393,12 +436,12 @@ def _usb_camera(number, spec):
     if 'fps' in parameters:
         parameters['fps'] = float(parameters['fps'])
     parameters['frame_id'] = f'camera_{number}_optical_frame'
-    if spec.get('usb_id'):
+    if spec.get('usb_id') and IS_WSL:
         script = PathJoinSubstitution(
             [FindPackagePrefix('arm_start'), 'lib', 'arm_start', 'attach_camera.sh'])
         parameters['setup_command'] = ParameterValue(
             [script, ' ', shlex.join([device, spec['usb_id']])], value_type=str)
-    return [Node(package='arm_camera', executable='camera_node', name=f'camera_{number}',
+    return [_py_node(package='arm_camera', executable='camera_node', name=f'camera_{number}',
                  parameters=[parameters],
                  remappings=[('camera/image_raw', f'/camera_{number}/image_raw'),
                              ('camera/image_raw/compressed', f'/camera_{number}/image_raw/compressed')],
@@ -439,22 +482,24 @@ def generate_launch_description():
                               description='Start the cameras; false disables both the USB camera '
                                           '(camera/image_raw[/compressed]) and camera2'),
         DeclareLaunchArgument('camera_device',
-                              default_value='/dev/v4l/by-id/usb-045e_USB20_Camera-video-index0',
-                              description='V4L2 device of the camera'),
+                              default_value='0' if IS_WINDOWS else
+                              '/dev/v4l/by-id/usb-045e_USB20_Camera-video-index0',
+                              description='Camera: V4L2 device (Linux) or DirectShow index (Windows)'),
         DeclareLaunchArgument('camera_usb_id', default_value='045e:00f4',
-                              description='USB vid:pid attached to WSL with usbipd'),
-        DeclareLaunchArgument('camera_width', default_value='320',
-                              description='Camera width: 160, 320 or 640 '
-                                          '(640x480 is unreliable over usbipd/WSL)'),
-        DeclareLaunchArgument('camera_height', default_value='240',
+                              description='USB vid:pid attached to WSL with usbipd (WSL only)'),
+        DeclareLaunchArgument('camera_width', default_value='640',
+                              description='Camera width: 160, 320 or 640'),
+        DeclareLaunchArgument('camera_height', default_value='480',
                               description='Camera height: 120, 240 or 480'),
         DeclareLaunchArgument('camera_exposure', default_value='1000',
                               description='Camera exposure 0..6016 (lower = more fps, darker); '
                                           '-1 = auto (slow in dim light)'),
-        DeclareLaunchArgument('camera2', default_value='true',
-                              description='Start the phone camera (camera2/image_raw[/compressed])'),
+        DeclareLaunchArgument('camera2', default_value='false' if not (IS_WSL or IS_WINDOWS)
+                              else 'true',
+                              description='Start the phone camera (camera2/image_raw[/compressed]); '
+                                          'default off on native Linux (no Telescope)'),
         DeclareLaunchArgument('camera2_bridge', default_value='true',
-                              description='Start windows_camera_bridge.py on Windows (WSL interop)'),
+                              description='Start windows_camera_bridge.py (Windows or WSL interop)'),
         DeclareLaunchArgument('camera2_name', default_value='Telescope',
                               description='Windows camera the bridge reads (name or its start)'),
         DeclareLaunchArgument('camera2_device',
@@ -470,5 +515,12 @@ def generate_launch_description():
         DeclareLaunchArgument('grasp_prompts', default_value='kiwi,kiwi fruit',
                               description='Comma-separated object names for YOLO-World'),
         DeclareLaunchArgument('grasp_web_port', default_value='8090'),
+        DeclareLaunchArgument('gripper_seg_model', default_value='',
+                              description='Trained jaw segmentation model for the wrist camera, '
+                                          'e.g. gripper_seg.pt (empty = classical jaw edges)'),
+        DeclareLaunchArgument('gripper_fastsam_model', default_value='FastSAM-s.pt',
+                              description='FastSAM weights for arbitrary object masks; relative = '
+                                          'arm_vision config; requires gripper_seg_model'),
+        DeclareLaunchArgument('gripper_seg_device', default_value='cuda:0'),
         OpaqueFunction(function=_launch),
     ])

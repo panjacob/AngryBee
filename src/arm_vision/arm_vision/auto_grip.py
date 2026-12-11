@@ -99,8 +99,9 @@ class AutoGrip:
             self._widths.append(width / scale)
         empty = ok and obj is None
         # The gripper is certainly empty only with the bright gap visible between open jaws: a
-        # held object can also hide in a dark background.
-        gone = empty and m.source == 'gap' and not m.closed
+        # held object can also hide in a dark background. The segmentation model sees objects
+        # on any background.
+        gone = empty and m.source in ('gap', 'model') and not m.closed
         self._seen_since = (self._seen_since or now) if seen else None
         self._empty_since = (self._empty_since or now) if empty else None
         self._gone_since = (self._gone_since or now) if gone else None

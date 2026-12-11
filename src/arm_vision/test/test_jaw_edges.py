@@ -60,10 +60,95 @@ def test_learn_synthetic():
     assert cal.learned['closing_deficit_deg'] == pytest.approx(4.0 / 1.5, abs=0.5)
 
 
+def test_learn_given_scale():
+    """No clean open/close move (a grip recording): the scale is given, not fitted."""
+    degrees = np.linspace(0.0, 40.0, 30)          # the jaws stalled on an object: gap constant
+    cal, _ = learn([jaws(60.0)] * 30, degrees, base=JawCalibration(rows=(0.4, 0.85)),
+                   px_per_deg=1.5)
+    assert cal.px_per_deg == 1.5
+    assert cal.center[0] == pytest.approx(0.5, abs=0.01)
+
+
+def model_masks(gap, width=640, height=480, centre=320, tilt=0.0):
+    """Left / right jaw masks like the segmentation model gives, gap px apart."""
+    ys, xs = np.mgrid[:height, :width]
+    shift = tilt * (ys - height / 2)
+    jaw = ys > 0.3 * height
+    left = jaw & (xs < centre - gap / 2 + shift) & (xs > 40)
+    right = jaw & (xs >= centre + gap / 2 + shift) & (xs < width - 40)
+    return left.astype(np.uint8), right.astype(np.uint8)
+
+
+@pytest.mark.parametrize('gap', [0, 6, 50, 200])
+def test_measure_masks(gap):
+    from arm_vision.gripper_seg import measure_masks
+    cal = JawCalibration(rows=(0.4, 0.85), center=(0.5, 0.0), px_per_deg=3.0,
+                         image_size=(640, 480))
+    m = measure_masks(*model_masks(gap, tilt=0.05), None, cal, (0.9, 0.8))
+    assert m.ok and m.source == 'model' and m.closed == (gap == 0)
+    assert m.gap_px == pytest.approx(gap, abs=1.0)
+    assert m.jaw_deg == pytest.approx(gap / 3.0, abs=0.4)
+    half = measure_masks(*model_masks(gap / 2, 320, 240, 160), None, cal)   # half resolution
+    assert half.jaw_deg == pytest.approx(gap / 3.0, abs=0.7)
+
+
+def test_measure_masks_object_and_missing_jaw():
+    from arm_vision.gripper_seg import measure_masks
+    cal = JawCalibration(rows=(0.4, 0.85), center=(0.5, 0.0), px_per_deg=3.0,
+                         image_size=(640, 480))
+    left, right = model_masks(100)
+    obj = np.zeros_like(left)
+    obj[150:420, 272:368] = 1                     # 96 px wide, touching neither jaw (2 px)
+    m = measure_masks(left, right, obj, cal)
+    assert m.ok and m.gap_px == pytest.approx(100, abs=1)
+    assert m.object['label'] == 'object' and m.object['held']
+    assert m.object['width_px'] == pytest.approx(96, abs=1)
+    assert set(m.masks) == {'jaws', 'object'}
+    assert not measure_masks(left, np.zeros_like(right), None, cal).ok
+
+
+def test_fastsam_rejects_background_and_keeps_object():
+    from arm_vision.gripper_seg import GripperSegmenter, measure_masks
+    from types import SimpleNamespace
+
+    class Tensor:
+        def __init__(self, value):
+            self.value = value
+
+        def cpu(self):
+            return self
+
+        def numpy(self):
+            return self.value
+
+    class FastSAM:
+        def __init__(self, mask):
+            self.mask = mask
+
+        def predict(self, *args, **kwargs):
+            masks = SimpleNamespace(data=Tensor(np.asarray([self.mask], np.uint8)))
+            return [SimpleNamespace(masks=masks)]
+
+    cal = JawCalibration(rows=(0.4, 0.85), center=(0.5, 0.0), px_per_deg=3.0,
+                         image_size=(640, 480))
+    left, right = model_masks(100)
+    measurement = measure_masks(left, right, None, cal)
+    segmenter = GripperSegmenter.__new__(GripperSegmenter)
+    segmenter.device, segmenter.imgsz, segmenter.fastsam_conf = 'cpu', 640, 0.4
+    image = np.zeros((480, 640, 3), np.uint8)
+    segmenter.fastsam = FastSAM(np.ones_like(left))
+    assert segmenter.fastsam_mask(image, left, right, measurement) is None
+    obj = np.zeros_like(left)
+    obj[150:420, 272:368] = 1
+    segmenter.fastsam = FastSAM(obj)
+    found = segmenter.fastsam_mask(image, left, right, measurement)
+    assert iou(found, obj) > 0.99
+
+
 def test_installed_calibration():
-    cal = load_calibration()
-    assert cal.joint == 'joint4' and 1.0 < cal.px_per_deg < 2.5
-    assert 2.0 < cal.learned['closing_deficit_deg'] < 5.0
+    cal = load_calibration()                       # 640x480 wrist camera, about 2.9 px/deg
+    assert cal.joint == 'joint4' and 2.0 < cal.px_per_deg < 4.0
+    assert 1.0 < cal.learned['closing_deficit_deg'] < 5.0
     templates = load_templates(cal)
     assert templates is not None and len(templates.keys) >= 10
 
@@ -225,7 +310,8 @@ class Gripper:
         return gap, gap / 1.5, gap <= 0.8
 
 
-@pytest.mark.parametrize('contact,motor', [(-3.4, 0.0), (5.0, 50.0), (-25.0, 0.0), (0.0, 10.0)])
+@pytest.mark.parametrize('contact,motor', [(-3.4, 0.0), (5.0, 50.0), (-25.0, 0.0), (0.0, 10.0),
+                                           (40.0, 0.0)])
 def test_homing_finds_contact(contact, motor):
     g = Gripper(contact=contact, motor=motor, noise=0.2)
     old_contact, steps = CameraHoming(g.move, g.set_position, g.set_zero, lambda: g.motor,

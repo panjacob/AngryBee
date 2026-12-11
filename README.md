@@ -128,6 +128,7 @@ Run tests: `colcon test --packages-select arm_sim arm_web arm_gazebo arm_nanobee
 7. [Roadmap](docs/07-roadmap.md) – phased plan with checklists
 8. [Safety](docs/08-safety.md) – read before powering motors
 9. [Gazebo](docs/09-gazebo.md) – table/banana scene, TCP approach task and configuration
+10. [Training the gripper model](docs/10-train-gripper-1.md) – jaw/object segmentation on the GPU from recordings
 
 ## Status
 

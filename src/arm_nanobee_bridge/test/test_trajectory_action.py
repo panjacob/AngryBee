@@ -59,7 +59,7 @@ def rig():
     ])
     client_node = rclpy.create_node('fjt_test_client')
     client = ActionClient(client_node, FollowJointTrajectory,
-                          '/arm_controller/follow_joint_trajectory')
+                          '/arm_controller/fjt')
     executor = MultiThreadedExecutor(num_threads=4)
     executor.add_node(bridge)
     executor.add_node(client_node)

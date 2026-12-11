@@ -9,6 +9,10 @@ __pycache__/
 *.pyc
 *.egg-info/
 .pytest_cache/
+.venv-vision/
+runs/
+/yolo*.pt
+src/arm_vision/config/*.pt
 
 # Editors / OS
 .vscode/*

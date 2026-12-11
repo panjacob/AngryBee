@@ -122,6 +122,7 @@ PLAN_ERRORS = {
 
 PLAN_TTL = 120.0
 CAMERA_STALE_S = 2.0
+STREAM_IDLE_S = 30.0
 MAX_BOARD_CONFIG_CHARS = 32768
 GRIPPER_JOINTS = ('gripper_left_joint', 'gripper_right_joint')
 
@@ -1543,12 +1544,17 @@ def make_handler(node, page_path):
             self.send_header('Connection', 'close')
             self.end_headers()
             seq = -1
+            last_frame = time.monotonic()
             try:
                 while True:
                     next_seq, jpeg = frames.wait_next(seq, timeout=CAMERA_STALE_S)
-                    if next_seq == seq or jpeg is None or not frames.status()['available']:
-                        break
-                    seq = next_seq
+                    if next_seq == seq or jpeg is None:
+                        # The page only restarts a stream once it sees the camera go stale, so
+                        # ending on a brief hiccup would leave its preview black for good.
+                        if time.monotonic() - last_frame > STREAM_IDLE_S:
+                            break
+                        continue
+                    seq, last_frame = next_seq, time.monotonic()
                     self.wfile.write(
                         b'--frame\r\nContent-Type: image/jpeg\r\n'
                         b'Content-Length: ' + str(len(jpeg)).encode() + b'\r\n\r\n'

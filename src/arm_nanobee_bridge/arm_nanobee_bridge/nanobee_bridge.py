@@ -32,7 +32,7 @@ Topics:
                                                    become these [rad] (firmware Z, no motion, Idle
                                                    only); result on ~/homing_status
 Actions:
-  /arm_controller/follow_joint_trajectory  control_msgs/FollowJointTrajectory (MoveIt)
+  /arm_controller/fjt  control_msgs/FollowJointTrajectory (MoveIt)
 Services:
   ~/home             home every joint with joints.jointN.homing != none (firmware H)
   ~/home_<joint>     home one joint (refused with a reason if the board has no homing for it)
@@ -94,6 +94,18 @@ CONFIG_TIMEOUT = 5.0
 SETTINGS_ATTEMPTS = 6
 
 
+def find_serial_port(port):
+    """'' or 'auto' -> the board's CH340 (1a86:7523) on any OS; otherwise the port as given."""
+    if port not in ('', 'auto'):
+        return port
+    from serial.tools import list_ports
+    for info in list_ports.comports():
+        if (info.vid, info.pid) == (0x1A86, 0x7523):
+            return info.device
+    raise ConnectionError('no NanoBee board (USB 1a86:7523) found: is it plugged in? '
+                          'Or set the serial_port parameter (COM5, /dev/ttyUSB0)')
+
+
 class SerialTransport:
 
     def __init__(self, port, baud):
@@ -125,7 +137,7 @@ class NanoBeeBridge(Node):
 
     def __init__(self, transport=None, **kwargs):
         super().__init__('nanobee_bridge', **kwargs)
-        self.declare_parameter('serial_port', '/dev/ttyUSB0')
+        self.declare_parameter('serial_port', 'auto')
         self.declare_parameter('baud', 115200)
         self.declare_parameter('joint_names', ['joint1', 'joint2', 'joint3', 'joint4', 'joint5'])
         self.declare_parameter('status_rate', 20.0)
@@ -212,8 +224,9 @@ class NanoBeeBridge(Node):
         if transport is not None:
             self._io = transport
         else:
-            self._io = SerialTransport(param('serial_port'), int(param('baud')))
-            self.get_logger().info(f"Opened {param('serial_port')} @ {param('baud')}")
+            port = find_serial_port(str(param('serial_port')))
+            self._io = SerialTransport(port, int(param('baud')))
+            self.get_logger().info(f"Opened {port} @ {param('baud')}")
         threading.Thread(target=self._read_loop, daemon=True).start()
         try:
             self._connect(float(param('connect_timeout')))
@@ -257,8 +270,10 @@ class NanoBeeBridge(Node):
         self.create_service(Trigger, '~/push_config', self._on_push_config)
         self.create_timer(1.0 / float(param('status_rate')), self._request_status)
         self.create_timer(self._jog_period, self._jog_tick)
+        # Short name on purpose: the RoboStack rclpy for Windows crashes creating an action server
+        # whose name is longer than about 25 characters.
         self._trajectory_action = ActionServer(
-            self, FollowJointTrajectory, '/arm_controller/follow_joint_trajectory',
+            self, FollowJointTrajectory, '/arm_controller/fjt',
             execute_callback=self._execute_trajectory,
             goal_callback=self._on_trajectory_goal,
             cancel_callback=self._on_trajectory_cancel,
@@ -1144,9 +1159,8 @@ def main(args=None):
         raise SystemExit(1)
     except (OSError, ConnectionError, CommandError) as exc:
         rclpy.logging.get_logger('nanobee_bridge').fatal(
-            f'Cannot connect to NanoBee: {exc}. After unplugging the board, reattach it to WSL '
-            '(Windows: usbipd attach --wsl --busid <id>) and close other programs using the port '
-            '(serial monitor, NanoBeeDriver).')
+            f'Cannot connect to NanoBee: {exc}. Close other programs using the port '
+            '(serial monitor, NanoBeeDriver); under WSL reattach it with usbipd.')
         rclpy.try_shutdown()
         raise SystemExit(1)
     # Action execution blocks its own thread; status, services and timers keep running.

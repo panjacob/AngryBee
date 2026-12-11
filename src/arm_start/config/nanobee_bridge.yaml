@@ -6,7 +6,7 @@ nanobee_bridge:
     # pushed to the board). Call ~/reload_settings after changing them on the board, or edit
     # config.yaml on the ROS web page and "Send to board" (~/push_config; config_path is set by
     # arm.launch.py, launch argument board_config).
-    serial_port: /dev/ttyUSB0
+    serial_port: auto         # auto = find the CH340 (1a86:7523); or COM5 / /dev/ttyUSB0
     baud: 115200
     connect_timeout: 8.0      # s to wait for the board to answer after opening the port
 
@@ -17,7 +17,7 @@ nanobee_bridge:
     command_timeout: 1.0      # s to wait for "ok"/"err" to one command
     move_speed: 0.0           # deg/s for joint_command moves (0 = board motion.default_speed)
 
-    # FollowJointTrajectory action /arm_controller/follow_joint_trajectory (MoveIt execution).
+    # FollowJointTrajectory action /arm_controller/fjt (MoveIt execution).
     # Joint limits come from robot_description (passed by arm.launch.py); the board's
     # joints.max_speed and soft limits are checked too.
     status_timeout: 0.5               # s, status reports older than this make the state stale

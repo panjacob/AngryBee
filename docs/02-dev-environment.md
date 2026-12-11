@@ -2,7 +2,66 @@
 
 ROS 2 runs best on Linux. The repository has been tested on native Ubuntu 26.04
 with ROS 2 Lyrical and MoveIt 2. Ubuntu 24.04 with ROS 2 Jazzy is another option.
-On Windows, use WSL2 with Ubuntu and follow the same Linux build steps.
+On Windows, use WSL2 with Ubuntu and follow the same Linux build steps, or run ROS 2 natively
+(see below).
+
+## Native Windows (without WSL)
+
+Tested: Windows 11, pixi + RoboStack Jazzy (Python 3.12, MoveIt 2.12). The official ROS Windows
+zip has no MoveIt 2, so use RoboStack. Gazebo is not available on Windows (the built-in joint
+simulator is used instead).
+
+1. Install pixi: `winget install prefix-dev.pixi` (or https://pixi.sh); it lands in
+   `%USERPROFILE%\.pixi\bin`.
+2. Create the environment in `C:\rj` (keep the path short; override with `$env:ROS_PIXI_PROJECT`):
+   ```powershell
+   mkdir C:\rj; cd C:\rj
+   pixi init -c robostack-jazzy -c conda-forge .
+   pixi add python=3.12 ros-jazzy-desktop ros-jazzy-moveit ros-jazzy-moveit-configs-utils `
+     ros-jazzy-moveit-planners-ompl ros-jazzy-moveit-simple-controller-manager ros-jazzy-xacro `
+     ros-jazzy-joint-state-publisher-gui ros-jazzy-compressed-image-transport `
+     ros-jazzy-control-msgs ros-jazzy-controller-manager ros-jazzy-joint-trajectory-controller `
+     ros-jazzy-joint-state-broadcaster ros-jazzy-forward-command-controller `
+     colcon-common-extensions pyserial opencv numpy pyyaml compilers cmake ninja
+   ```
+   Do not try to force newer `ros2-*` builds or `ros2-distro-mutex`: the solver rejects it.
+3. Build and run from the repository root in a plain PowerShell (never a plain `cmd`):
+   ```powershell
+   . .\tools\ros_env.ps1                 # activate env + install\ overlay; rerun after every build
+   colcon build --merge-install
+   . .\tools\ros_env.ps1
+   ros2 launch arm_start arm.launch.py rviz:=false          # simulation
+   ros2 launch arm_start arm.launch.py use_hardware:=true   # real NanoBee board
+   ```
+   The web panel is at http://localhost:8080.
+
+Known issues (already handled, do not re-investigate):
+
+- The RoboStack `rclpy` on Windows access-violates (exit code `3221225477`) in `rclpy.init()` when
+  any string parameter in args or a params file is about 64 characters or longer (for example
+  `robot_description`). C++ nodes are not affected. The launch file therefore starts every Python
+  node through `src/arm_start/launch/windows_node_runner.py` (Windows only, via the `_py_node`
+  helper in `arm.launch.py`), which loads the params file with PyYAML and passes the values as
+  node parameter overrides. Any new Python node in the launch file must use `_py_node`, not `Node`.
+- `ros_env.ps1` silences an error from a missing `Library\local_setup.ps1`; this is harmless.
+- Harmless log noise: MoveIt "No 3D sensor plugin(s) defined for octomap updates" and the launch
+  warning about a `latest` log symlink (`WinError 1314`, needs admin/developer mode).
+- Hardware mode: if `nanobee_bridge` exits with "no status report from the board", the board is
+  not answering (flash firmware, power it, close serial monitors / `NanoBeeDriver`). It is not a
+  ROS problem; use `use_hardware:=false` to work without the board.
+- Always check the full launch output for `process has died` and `Traceback`; do not truncate it.
+
+The launch file detects the platform:
+
+- Board: the bridge finds the CH340 (`1a86:7523`) COM port itself (`serial_port: auto` in
+  `nanobee_bridge.yaml`); set `serial_port: COM5` to force one. No usbipd involved.
+- USB camera: `camera_device:=0` (DirectShow index; exposure/gain are left at their defaults).
+- Phone camera: the Telescope bridge runs directly on Windows (needs `ffmpeg` on PATH) and listens
+  on 127.0.0.1 only.
+On native Linux the same applies, with `serial_port: auto` or `/dev/ttyUSB0` (group `dialout`),
+V4L2 camera devices and no Telescope bridge: `camera2` is off by default there; give it a stream
+URL with `camera2_device:=http://host:8081/stream.mjpg` and `camera2:=true camera2_bridge:=false`.
+The `attach_*.sh` / `camera_driver.sh` helpers only run inside WSL.
 
 ## Native Ubuntu (without WSL)
 

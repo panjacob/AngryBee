@@ -100,7 +100,7 @@ class SceneManager(Node):
         self._apply = self.create_client(ApplyPlanningScene, 'apply_planning_scene')
         self._get = self.create_client(GetPlanningScene, 'get_planning_scene')
         self._cancel = self.create_client(
-            CancelGoal, '/arm_controller/follow_joint_trajectory/_action/cancel_goal',
+            CancelGoal, '/arm_controller/fjt/_action/cancel_goal',
             callback_group=group)
         self._gripper_cancel = self.create_client(
             CancelGoal, '/gazebo_gripper_controller/follow_joint_trajectory/_action/cancel_goal',

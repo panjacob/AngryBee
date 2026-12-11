@@ -63,9 +63,10 @@ class CameraHoming:
             _, jaw_deg, closed = self._measure()
             if not closed:
                 break
-            # Touching already at approach_deg: the zero is far off. Count this as open_deg and retry.
+            # Touching already at approach_deg: the contact lies above it. Lower the coordinates
+            # so the next open/approach cycle ends (open - approach) deg further open, and retry.
             self.log(f'jaws already closed at {self.approach_deg:.0f} deg, shifting the zero')
-            self._relabel(self.position() + self.open_deg - self.approach_deg)
+            self._relabel(self.position() - (self.open_deg - self.approach_deg))
         else:
             raise RuntimeError('jaws stay closed: check the camera calibration')
 

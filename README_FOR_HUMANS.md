@@ -13,3 +13,7 @@ ros2 launch arm_start arm.launch.py
 ```
 
 Po odpaleniu powinien pojawić się panel na localhost:8080 z planowaniem i wykonywaniem ruchu.
+
+Winodws:
+. .\tools\ros_env.ps1; colcon build --merge-install
+. .\tools\ros_env.ps1; ros2 launch arm_start arm.launch.py use_hardware:=true rviz:=false

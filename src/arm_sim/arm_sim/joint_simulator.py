@@ -32,7 +32,7 @@ class JointSimulator(Node):
         self._goal_reserved = False
         self._last_tick = time.monotonic()
         self._trajectory_action = ActionServer(
-            self, FollowJointTrajectory, 'arm_controller/follow_joint_trajectory',
+            self, FollowJointTrajectory, 'arm_controller/fjt',
             execute_callback=self._execute_trajectory,
             goal_callback=self._on_trajectory_goal,
             cancel_callback=self._on_trajectory_cancel,

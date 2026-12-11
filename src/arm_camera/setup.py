@@ -9,7 +9,7 @@ setup(
     data_files=[
         ('share/ament_index/resource_index/packages', ['resource/' + package_name]),
         ('share/' + package_name, ['package.xml']),
-        # Runs on Windows (started from WSL by arm.launch.py), not a ROS node.
+        # Runs on Windows (started by arm.launch.py), not a ROS node.
         ('share/' + package_name + '/windows', ['windows/windows_camera_bridge.py']),
     ],
     install_requires=['setuptools'],

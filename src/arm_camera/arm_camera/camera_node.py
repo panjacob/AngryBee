@@ -5,8 +5,9 @@ Publishes
   camera/image_raw/compressed  sensor_msgs/CompressedImage (jpeg) - used by the web page
 
 device is either a V4L2 device (USB camera) or a network stream URL (http://, https://, rtsp://),
-e.g. the phone camera served from Windows by windows/windows_camera_bridge.py. In a URL
-{windows_host} is replaced by the Windows host's address as seen from WSL (default gateway).
+e.g. the phone camera served by windows/windows_camera_bridge.py. In a URL {windows_host} is
+replaced by the Windows host's address as seen from WSL (default gateway), else by 127.0.0.1.
+On native Windows a USB camera is a DirectShow index ("0"); v4l2-ctl exposure is skipped.
 For URLs fourcc/exposure/gain are not used and width/height are taken from the stream.
 
 The camera may be unplugged, not attached to WSL or the stream not running yet; the node keeps retrying.
@@ -25,6 +26,7 @@ import shutil
 import socket
 import struct
 import subprocess
+import sys
 import threading
 import time
 
@@ -35,10 +37,16 @@ from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import CompressedImage, Image
 
-DEFAULT_DEVICE = '/dev/v4l/by-id/usb-045e_USB20_Camera-video-index0'
+IS_WINDOWS = sys.platform == 'win32'
+DEFAULT_DEVICE = '0' if IS_WINDOWS else '/dev/v4l/by-id/usb-045e_USB20_Camera-video-index0'
 URL_SCHEMES = ('http://', 'https://', 'rtsp://')
 SETUP_TIMEOUT = 1800.0  # a first-time driver build takes minutes
 SETUP_RETRY_MIN, SETUP_RETRY_MAX = 10.0, 300.0
+# DirectShow sometimes opens a webcam half-initialised (size -1x-1) and then reads all-black frames.
+# Judged on mean brightness: noisy dark frames have a few bright pixels.
+BLACK_LEVEL = 5.0
+BLACK_TIMEOUT = 5.0
+STATS_PERIOD = 30.0
 
 
 def is_url(device):
@@ -58,9 +66,18 @@ def windows_host(route_file='/proc/net/route'):
     return '127.0.0.1'
 
 
+def is_wsl():
+    try:
+        with open('/proc/version') as f:
+            return 'microsoft' in f.read().lower()
+    except OSError:
+        return False
+
+
 def resolve_device(device):
+    # Only WSL2 reaches Windows through its gateway; natively the bridge is on this machine.
     if '{windows_host}' in device:
-        return device.replace('{windows_host}', windows_host())
+        return device.replace('{windows_host}', windows_host() if is_wsl() else '127.0.0.1')
     return device
 
 
@@ -92,8 +109,8 @@ class CameraNode(Node):
     def __init__(self):
         super().__init__('camera')
         self.device = resolve_device(self.declare_parameter('device', DEFAULT_DEVICE).value)
-        self.width = int(self.declare_parameter('width', 320).value)
-        self.height = int(self.declare_parameter('height', 240).value)
+        self.width = int(self.declare_parameter('width', 640).value)
+        self.height = int(self.declare_parameter('height', 480).value)
         self.fps = float(self.declare_parameter('fps', 15.0).value)
         self.frame_id = self.declare_parameter('frame_id', 'camera_link').value
         self.jpeg_quality = int(self.declare_parameter('jpeg_quality', 80).value)
@@ -120,7 +137,11 @@ class CameraNode(Node):
                 return None
             cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
             return cap
-        cap = cv2.VideoCapture(self.device, cv2.CAP_V4L2)
+        if IS_WINDOWS:
+            source = int(self.device) if self.device.isdigit() else self.device
+            cap = cv2.VideoCapture(source, cv2.CAP_DSHOW)
+        else:
+            cap = cv2.VideoCapture(self.device, cv2.CAP_V4L2)
         if not cap.isOpened():
             cap.release()
             return None
@@ -134,6 +155,8 @@ class CameraNode(Node):
         return cap
 
     def _set_controls(self):
+        if IS_WINDOWS:
+            return  # v4l2-ctl is Linux only
         if self.exposure < 0:
             controls = ['gain_automatic=1']
         else:
@@ -189,10 +212,35 @@ class CameraNode(Node):
                     continue
                 w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
                 h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+                if not is_url(self.device) and (w <= 0 or h <= 0):
+                    log.warning(f'Camera {self.device} opened without a valid size ({w}x{h}), '
+                                'reopening')
+                    cap.release()
+                    cap = None
+                    time.sleep(1.0)
+                    continue
                 log.info(f'Camera {self.device} opened ({w}x{h})')
+                last_lit = last_stats = time.monotonic()
+                frames = 0
             ok, frame = cap.read()
             if not ok:
                 log.warning(f'Camera {self.device} stopped delivering frames, reopening')
+                cap.release()
+                cap = None
+                time.sleep(1.0)
+                continue
+            now = time.monotonic()
+            brightness = float(frame[::8, ::8].mean())
+            frames += 1
+            if now - last_stats >= STATS_PERIOD:
+                log.info(f'Camera {self.device}: {frames / (now - last_stats):.1f} fps, '
+                         f'brightness {brightness:.0f}')
+                last_stats, frames = now, 0
+            if brightness >= BLACK_LEVEL:
+                last_lit = now
+            elif now - last_lit > BLACK_TIMEOUT:
+                log.warning(f'Camera {self.device} delivers only black frames '
+                            f'(brightness {brightness:.1f}), reopening')
                 cap.release()
                 cap = None
                 time.sleep(1.0)

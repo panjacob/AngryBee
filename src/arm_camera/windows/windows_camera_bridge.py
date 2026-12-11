@@ -1,8 +1,8 @@
-"""Serve a Windows webcam (e.g. Telescope's phone camera) as MJPEG over HTTP, for ROS 2 in WSL.
+"""Serve a Windows webcam (e.g. Telescope's phone camera) as MJPEG over HTTP.
 
-WSL2 can't open Windows webcams, so this runs on Windows: the installed ffmpeg reads the camera
-through DirectShow and every client of http://<WSL adapter>:8081/stream.mjpg gets the same frames.
-It listens only on Windows' WSL virtual adapter by default, so the LAN can't see the camera.
+The installed ffmpeg reads the camera through DirectShow and every client of
+http://127.0.0.1:8081/stream.mjpg gets the same frames.
+It listens only on localhost by default, so the LAN can't see the camera.
 Standard library only; needs ffmpeg on PATH. arm.launch.py starts it (camera2_bridge:=true);
 by hand, from the repository folder in PowerShell:
 
@@ -24,18 +24,6 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 SOI, EOI = b'\xff\xd8', b'\xff\xd9'
-
-
-def wsl_adapter_ip():
-    """Windows' address on the WSL virtual network, so only WSL (not the LAN) reaches the bridge."""
-    cmd = ("(Get-NetIPAddress -AddressFamily IPv4 -InterfaceAlias 'vEthernet (WSL*)' "
-           "-ErrorAction SilentlyContinue | Select-Object -First 1).IPAddress")
-    try:
-        out = subprocess.run(['powershell', '-NoProfile', '-Command', cmd],
-                             capture_output=True, text=True, timeout=15).stdout.strip()
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    return out or None
 
 
 def list_cameras(ffmpeg):
@@ -76,20 +64,19 @@ class Frames:
 
 def capture(ffmpeg, args, frames):
     vf = f'fps={args.fps},scale={args.width}:-2' if args.width > 0 else f'fps={args.fps}'
+    waiting_reported = False
     while True:
         cameras = list_cameras(ffmpeg)
         camera = resolve_camera(args.camera, cameras)
         if camera is None:
-            print(f'Camera "{args.camera}" not found. Available: {cameras or "none"}. '
-                  'Set up the virtual camera in Telescope; retrying in 5 s.', flush=True)
+            if not waiting_reported:
+                print(f'Camera "{args.camera}" unavailable; waiting for connection.', flush=True)
+                waiting_reported = True
             time.sleep(5.0)
             continue
         cmd = [ffmpeg, '-hide_banner', '-loglevel', 'error', '-f', 'dshow', '-rtbufsize', '64M',
                '-i', f'video={camera}', '-vf', vf, '-f', 'mjpeg', '-q:v', str(args.quality), '-']
-        print(f'Opening camera "{camera}"...', flush=True)
-        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        threading.Thread(target=lambda p=proc: [print('ffmpeg:', l.decode(errors='replace').rstrip(), flush=True)
-                                                for l in p.stderr], daemon=True).start()
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         buf, count = b'', 0
         while chunk := proc.stdout.read1(65536):
             buf += chunk
@@ -99,9 +86,11 @@ def capture(ffmpeg, args, frames):
                 count += 1
                 if count == 1:
                     print('Streaming.', flush=True)
+                    waiting_reported = False
         proc.wait()
-        print(f'Camera stopped (ffmpeg exit {proc.returncode}); is Telescope streaming? Retrying in 2 s.',
-              flush=True)
+        if count == 0 and not waiting_reported:
+            print(f'Camera "{args.camera}" unavailable; waiting for connection.', flush=True)
+            waiting_reported = True
         time.sleep(2.0)
 
 
@@ -152,9 +141,8 @@ def main():
     ap.add_argument('--width', type=int, default=640, help='output width, height keeps aspect (0 = as is)')
     ap.add_argument('--fps', type=float, default=15, help='output frame rate')
     ap.add_argument('--quality', type=int, default=5, help='JPEG quality 2 (best) .. 31')
-    ap.add_argument('--host', default='wsl',
-                    help='address to listen on: wsl = only the WSL virtual adapter (default), '
-                         '127.0.0.1 for WSL mirrored networking, 0.0.0.0 = whole LAN (no login!)')
+    ap.add_argument('--host', default='127.0.0.1',
+                    help='address to listen on (default localhost; 0.0.0.0 = whole LAN, no login!)')
     ap.add_argument('--port', type=int, default=8081)
     args = ap.parse_args()
 
@@ -164,11 +152,6 @@ def main():
     if args.list:
         print('\n'.join(list_cameras(ffmpeg)) or 'no cameras found')
         return
-    if args.host == 'wsl':
-        args.host = wsl_adapter_ip()
-        if args.host is None:
-            sys.exit('No WSL network adapter found: start WSL first, or pass --host 127.0.0.1 '
-                     '(mirrored networking)')
 
     frames = Frames()
     try:
