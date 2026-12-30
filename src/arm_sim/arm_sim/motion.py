@@ -8,7 +8,7 @@ def joints_from_urdf(description):
     """Return joint name -> (lower, upper, max velocity), in ROS units."""
     joints = {}
     for joint in ET.fromstring(description).findall('joint'):
-        if joint.get('type') != 'revolute':
+        if joint.get('type') != 'revolute' or joint.find('mimic') is not None:
             continue
         limit = joint.find('limit')
         if limit is None:

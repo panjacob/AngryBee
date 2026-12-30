@@ -9,7 +9,8 @@ class JointJog:
                  exclude=()):
         self.limits = {}
         for joint in ET.fromstring(description).findall('joint'):
-            if joint.get('name') in exclude or joint.get('type') not in ('revolute', 'prismatic'):
+            if (joint.get('name') in exclude or joint.find('mimic') is not None
+                    or joint.get('type') not in ('revolute', 'prismatic')):
                 continue
             limit = joint.find('limit')
             lower, upper, speed = [float(limit.get(key)) for key in ('lower', 'upper', 'velocity')]

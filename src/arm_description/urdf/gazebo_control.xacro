@@ -1,5 +1,6 @@
 <?xml version="1.0"?>
 <robot xmlns:xacro="http://www.ros.org/wiki/xacro">
+  <xacro:arg name="lapa" default="false"/>
   <xacro:arg name="gazebo" default="false"/>
   <xacro:arg name="gazebo_flat_guides" default="false"/>
   <xacro:arg name="gazebo_flat_pads" default="false"/>
@@ -7,17 +8,19 @@
   <xacro:arg name="gazebo_robot_description_topic" default="/robot_description"/>
   <xacro:arg name="gazebo_max_velocity" default="2.0943951023931953"/>
   <!-- The faster simulation limit is independent of the physical arm limits. -->
-  <xacro:macro name="arm_joint_limit" params="lower upper velocity">
+  <xacro:macro name="arm_joint_limit" params="lower upper velocity effort:=5.0">
     <xacro:if value="$(arg gazebo)">
-      <limit lower="${lower}" upper="${upper}" velocity="$(arg gazebo_max_velocity)" effort="5.0"/>
+      <limit lower="${lower}" upper="${upper}" velocity="$(arg gazebo_max_velocity)" effort="${effort}"/>
     </xacro:if>
     <xacro:unless value="$(arg gazebo)">
-      <limit lower="${lower}" upper="${upper}" velocity="${velocity}" effort="5.0"/>
+      <limit lower="${lower}" upper="${upper}" velocity="${velocity}" effort="${effort}"/>
     </xacro:unless>
   </xacro:macro>
   <xacro:if value="$(arg gazebo)">
-    <xacro:include filename="gripper.xacro"/>
-    <xacro:parallel_gripper flat_guides="$(arg gazebo_flat_guides)" flat_pads="$(arg gazebo_flat_pads)"/>
+    <xacro:unless value="$(arg lapa)">
+      <xacro:include filename="gripper.xacro"/>
+      <xacro:parallel_gripper flat_guides="$(arg gazebo_flat_guides)" flat_pads="$(arg gazebo_flat_pads)"/>
+    </xacro:unless>
     <ros2_control name="GazeboArm" type="system">
       <hardware><plugin>gz_ros2_control/GazeboSimSystem</plugin></hardware>
       <xacro:macro name="sim_joint" params="name initial:=0.0 interface:=position">
@@ -37,10 +40,28 @@
       <xacro:sim_joint name="joint1"/>
       <xacro:sim_joint name="joint2"/>
       <xacro:sim_joint name="joint3"/>
-      <xacro:sim_joint name="joint4"/>
+      <xacro:unless value="$(arg lapa)">
+        <xacro:sim_joint name="joint4"/>
+      </xacro:unless>
       <xacro:sim_joint name="joint5"/>
-      <xacro:sim_joint name="gripper_left_joint" initial="0.026" interface="effort"/>
-      <xacro:sim_joint name="gripper_right_joint" initial="0.026" interface="effort"/>
+      <xacro:if value="$(arg lapa)">
+        <xacro:sim_joint name="gripper_left_joint" interface="effort"/>
+        <xacro:sim_joint name="gripper_right_joint" interface="effort"/>
+        <xacro:macro name="follower" params="name">
+          <joint name="${name}">
+            <state_interface name="position"/>
+            <state_interface name="velocity"/>
+          </joint>
+        </xacro:macro>
+        <xacro:follower name="lacznik_lewy_joint"/>
+        <xacro:follower name="lacznik_prawy_joint"/>
+        <xacro:follower name="gripper_left_jaw_joint"/>
+        <xacro:follower name="gripper_right_jaw_joint"/>
+      </xacro:if>
+      <xacro:unless value="$(arg lapa)">
+        <xacro:sim_joint name="gripper_left_joint" initial="0.026" interface="effort"/>
+        <xacro:sim_joint name="gripper_right_joint" initial="0.026" interface="effort"/>
+      </xacro:unless>
     </ros2_control>
     <gazebo>
       <plugin filename="libgz_ros2_control-system.so" name="gz_ros2_control::GazeboSimROS2ControlPlugin">

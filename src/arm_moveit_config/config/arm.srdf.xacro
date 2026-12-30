@@ -1,7 +1,9 @@
 <?xml version="1.0"?>
-<robot xmlns:xacro="http://www.ros.org/wiki/xacro" name="$(arg robot_name)">
-  <xacro:arg name="robot_name" default="printed_arm_concept"/>
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro">
+  <xacro:arg name="robot_name" default="lapa"/>
   <xacro:arg name="gazebo" default="false"/>
+  <xacro:property name="model" value="$(arg robot_name)"/>
+  <xacro:attribute name="name" value="${model}"/>
   <group name="arm">
     <chain base_link="base_link" tip_link="tool0"/>
   </group>
@@ -9,17 +11,31 @@
     <joint name="joint1" value="0"/>
     <joint name="joint2" value="0"/>
     <joint name="joint3" value="0"/>
-    <joint name="joint4" value="0"/>
+    <xacro:unless value="${model == 'lapa'}">
+      <joint name="joint4" value="0"/>
+    </xacro:unless>
     <joint name="joint5" value="0"/>
   </group_state>
   <disable_collisions link1="base_link" link2="link1" reason="Adjacent"/>
   <disable_collisions link1="link1" link2="link2" reason="Adjacent"/>
   <disable_collisions link1="link2" link2="link3" reason="Adjacent"/>
-  <disable_collisions link1="link3" link2="link4" reason="Adjacent"/>
-  <disable_collisions link1="link4" link2="link5" reason="Adjacent"/>
-  <xacro:if value="$(arg gazebo)">
-    <disable_collisions link1="link5" link2="gripper_base" reason="Adjacent"/>
-    <disable_collisions link1="gripper_base" link2="gripper_left_jaw" reason="Adjacent"/>
-    <disable_collisions link1="gripper_base" link2="gripper_right_jaw" reason="Adjacent"/>
+  <xacro:if value="${model == 'lapa'}">
+    <xacro:unless value="$(arg gazebo)">
+      <!-- Joint plans include the pinion. TCP plans use only the serial arm. -->
+      <group name="arm_with_gripper">
+        <group name="arm"/>
+        <joint name="joint4"/>
+      </group>
+    </xacro:unless>
+    <disable_collisions link1="link3" link2="link5" reason="Adjacent"/>
   </xacro:if>
+  <xacro:unless value="${model == 'lapa'}">
+    <disable_collisions link1="link3" link2="link4" reason="Adjacent"/>
+    <disable_collisions link1="link4" link2="link5" reason="Adjacent"/>
+    <xacro:if value="$(arg gazebo)">
+      <disable_collisions link1="link5" link2="gripper_base" reason="Adjacent"/>
+      <disable_collisions link1="gripper_base" link2="gripper_left_jaw" reason="Adjacent"/>
+      <disable_collisions link1="gripper_base" link2="gripper_right_jaw" reason="Adjacent"/>
+    </xacro:if>
+  </xacro:unless>
 </robot>

@@ -75,9 +75,8 @@ NanoBee knows nothing about arm kinematics – ROS 2 does all of that (URDF, IK,
 | joint1 | base yaw | J0 | X | GPIO 33 (X-MIN), `center` homing |
 | joint2 | shoulder pitch | J1 | Y | GPIO 32 (Y-MIN), not used yet |
 | joint3 | elbow pitch | J2 | Z | GPIO 22 (Z-MIN), not used yet |
-| joint4 | wrist pitch | J3 | E0 | none (`sensorless` homing into the hard stop) |
+| joint4 | gripper opening | J3 | E0 | camera zero at closed jaws |
 | joint5 | wrist roll | J4 | E1 | none |
-| gripper | open/close | RC servo (`G us`) or separate MCU | servo header, GPIO 2 | – |
 
 Keep this table consistent across: `NanoBee/src/config.h` (pins), `NanoBee/NanoBeeDriver/config.yaml`,
-`arm.urdf.xacro`, `nanobee_bridge.yaml` (`joint_names` in firmware order).
+`lapa.urdf.xacro`, `nanobee_bridge.yaml` (`joint_names` in firmware order).

@@ -9,8 +9,8 @@
 
 Web page (state, cameras, jog, go-to, homing, gamepad) at http://localhost:8080 (web_port:=...).
 With use_hardware:=true it also edits NanoBee/NanoBeeDriver/config.yaml (board_config:=...) and
-sends it to the board. The joint limits (joints.jointN.min_deg/max_deg) of that file are the URDF
-joint limits in every mode (web page, MoveIt, simulators); changes take effect on relaunch.
+sends it to the board. The board limits narrow the CAD travel in the Lapa model.
+Relaunch after changing joints.jointN.min_deg/max_deg.
 A gamepad controls the simple simulator and hardware (browser -> /joy -> joy_teleop -> /jog).
 Gazebo supports previewed plans, joint jogging and STOP.
 MoveIt executes plans through /arm_controller/fjt, served by the simulator
@@ -21,6 +21,7 @@ import os
 import shlex
 import sys
 import uuid
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import xacro
@@ -123,6 +124,7 @@ def _launch(context):
         recordings_dir = str(_workspace() / 'Recordings')
     recordings_dir = os.path.abspath(os.path.expanduser(recordings_dir))
     model = LaunchConfiguration('model')
+    lapa = model.perform(context) == 'lapa.urdf.xacro'
     controller_ns = '/arm_gazebo' if gazebo else PythonExpression([
         "'/nanobee_bridge' if '", use_hardware, "' == 'true' else '/arm_sim'"])
     simulation = PythonExpression([
@@ -150,6 +152,8 @@ def _launch(context):
         gazebo_share = get_package_share_directory('arm_gazebo')
         preset = LaunchConfiguration('scene', default='banana').perform(context)
         presets = {'banana': 'scene.yaml', 'rubik': 'scene_rubik.yaml'}
+        if lapa:
+            presets = {key: 'lapa_' + value for key, value in presets.items()}
         scene_path = (LaunchConfiguration('scene_config').perform(context) or
                       os.path.join(gazebo_share, 'config', presets[preset]))
         cube_start = LaunchConfiguration('rubik_cube_start', default='center').perform(context)
@@ -161,11 +165,12 @@ def _launch(context):
         # Give it this run's publisher so retained messages from other launches cannot reach it.
         description_topic = f'/arm_gazebo/robot_description_{uuid.uuid4().hex}'
         description_remappings = [('robot_description', description_topic)]
+        controllers = 'lapa_controllers.yaml' if lapa else 'controllers.yaml'
         mappings.update({
             'gazebo': 'true',
             'gazebo_flat_guides': str(scene.get('gripper_flat_guides', False)).lower(),
             'gazebo_flat_pads': str(scene.get('gripper_flat_pads', False)).lower(),
-            'gazebo_controllers': os.path.join(gazebo_share, 'config', 'controllers.yaml'),
+            'gazebo_controllers': os.path.join(gazebo_share, 'config', controllers),
             'gazebo_robot_description_topic': description_topic,
         })
         description = xacro.process_file(xacro_file.perform(context), mappings=mappings).toxml()
@@ -182,6 +187,7 @@ def _launch(context):
             launch_arguments={'scene_config': scene_path,
                               'rubik_cube_start': cube_start,
                               'robot_description': description,
+                              'controllers_file': mappings['gazebo_controllers'],
                               'robot_description_topic': description_topic,
                               'camera': LaunchConfiguration('camera'),
                               'gazebo_gui': LaunchConfiguration('gazebo_gui')}.items()))
@@ -203,21 +209,23 @@ def _launch(context):
         for number, spec in enumerate(devices, 1):
             camera_actions.extend(_usb_camera(number, spec))
         camera_count = len(devices)
+    robot_name = ET.fromstring(description).attrib['name']
     moveit_config = (
-        MoveItConfigsBuilder('printed_arm_concept', package_name='arm_moveit_config')
-        .robot_description(file_path=os.path.join(
-            get_package_share_directory('arm_description'), 'urdf',
-            'arm_concept.urdf.xacro'))
+        MoveItConfigsBuilder(robot_name, package_name='arm_moveit_config')
+        .robot_description(file_path=xacro_file.perform(context))
         .robot_description_semantic(
             file_path='config/arm.srdf.xacro',
             mappings={'gazebo': TextSubstitution(text=str(gazebo).lower()),
-                      'robot_name': PythonExpression([
-                "'printed_arm_concept' if '", model,
-                "'.startswith('arm_concept') else 'printed_arm'"])})
+                      'robot_name': TextSubstitution(text=robot_name)})
         .planning_pipelines(pipelines=['ompl'])
         .trajectory_execution(file_path='config/moveit_controllers.yaml')
         .to_moveit_configs()
     )
+    if lapa and gazebo:
+        # The force controller owns the fingers independently of the arm.
+        controllers_config = moveit_config.trajectory_execution['moveit_simple_controller_manager']
+        controllers_config['arm_controller']['joints'].remove('joint4')
+        moveit_config.joint_limits['robot_description_planning']['joint_limits'].pop('joint4')
     # Keep one URDF source for TF, MoveIt, and the web panel.
     moveit_config.robot_description = {'robot_description': robot_description}
 
@@ -402,7 +410,8 @@ def _launch(context):
                 'bridge_ns': controller_ns,
                 'simulation': ParameterValue(simulation, value_type=bool),
                 'camera_count': -1 if default_cameras else camera_count,
-                'tcp_storage_path': tcp_storage_path,
+                'tcp_storage_path': tcp_storage_path.perform(context) or (
+                    '~/.config/ros2_arm/lapa_tcps.json' if lapa else '~/.config/ros2_arm/tcps.json'),
                 'gamepad_storage_path': gamepad_storage_path,
                 'board_config_path': board_config,
                 'recordings_dir': recordings_dir,
@@ -481,10 +490,10 @@ def generate_launch_description():
                               choices=['center', 'left', 'right'],
                               description='Rubik cube spawn position relative to its default'),
         DeclareLaunchArgument('rviz', default_value='true'),
-        DeclareLaunchArgument('model', default_value='arm_concept.urdf.xacro',
+        DeclareLaunchArgument('model', default_value='lapa.urdf.xacro',
                               description='Xacro model from arm_description/urdf'),
         DeclareLaunchArgument('web_port', default_value='8080'),
-        DeclareLaunchArgument('tcp_storage_path', default_value='~/.config/ros2_arm/tcps.json'),
+        DeclareLaunchArgument('tcp_storage_path', default_value=''),
         DeclareLaunchArgument('gamepad_storage_path',
                               default_value='~/.config/ros2_arm/gamepad/config.yaml',
                               description='Host YAML file for the web gamepad mapping'),

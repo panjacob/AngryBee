@@ -13,7 +13,7 @@ function element(id) {
   if (!elements.has(id)) elements.set(id, {
     _value: '', get value() { return this._value; }, set value(v) { this._value = String(v); },
     textContent: '', style: {}, disabled: false, validity: {badInput: false},
-    setAttribute(k, v) { this[k] = v; }, focus() { focused = this; }, replaceChildren() {}, append() {},
+    setAttribute(k, v) { this[k] = v; }, focus() { focused = this; }, replaceChildren() {}, append() {}, insertBefore() {},
     querySelectorAll() { return []; },
   });
   return elements.get(id);

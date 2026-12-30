@@ -15,7 +15,7 @@ def generate_launch_description():
     robot_description = ParameterValue(Command(['xacro ', xacro_file]), value_type=str)
 
     return LaunchDescription([
-        DeclareLaunchArgument('model', default_value='arm_concept.urdf.xacro',
+        DeclareLaunchArgument('model', default_value='lapa.urdf.xacro',
                               description='Xacro model from arm_description/urdf'),
         Node(
             package='robot_state_publisher',

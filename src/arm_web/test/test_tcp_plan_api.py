@@ -54,13 +54,16 @@ class Planner:
         result.error_code.val = self.code
         result.trajectory_start.joint_state = goal.request.start_state.joint_state
         trajectory = result.planned_trajectory.joint_trajectory
-        trajectory.joint_names = list(self.node.joint_limits)
+        trajectory.joint_names = (list(self.node._point_kinematics.names)
+                                  if goal.request.group_name == 'arm' else list(self.node.joint_limits))
         positions = {c.joint_name: c.position for c in goal.request.goal_constraints[0].joint_constraints}
         endpoint = JointTrajectoryPoint(positions=[positions[name] for name in trajectory.joint_names])
         endpoint.positions[1] += self.endpoint_shift
         endpoint.time_from_start.sec = 3
+        start = result.trajectory_start.joint_state
+        initial = dict(zip(start.name, start.position))
         trajectory.points = [JointTrajectoryPoint(
-            positions=list(result.trajectory_start.joint_state.position)[:5]), endpoint]
+            positions=[initial[name] for name in trajectory.joint_names]), endpoint]
 
         def finished():
             self.finish_hook()
@@ -693,3 +696,24 @@ def test_stop_blocks_replacement_plan_until_old_execution_finishes(viewer, stop_
     assert bool(sent) == (stop_phase == 'acceptance')
     assert bool(cancelled) == (stop_phase == 'acceptance')
     assert viewer.plan_tcp(goal(viewer))[0]
+
+
+def test_lapa_tcp_plan_keeps_jaw_motor_at_measured_angle(viewer):
+    import xacro
+    source = Path(__file__).resolve().parents[2] / 'arm_description/urdf/lapa.urdf.xacro'
+    urdf = xacro.process_file(str(source)).toxml()
+    viewer.robot_name, viewer.joint_limits = joint_limits_from_urdf(urdf)
+    arm = viewer.joint_limits.copy()
+    arm.pop('joint4')
+    viewer._point_kinematics = PointKinematics(urdf, arm)
+    viewer.tcps.select('tool0')
+    viewer.store.update_joints(JointState(name=list(viewer.joint_limits),
+                                          position=[0., 0., 0., .87, 0.]))
+    assert viewer.plan_tcp(goal(viewer))[0]
+    assert viewer._plan_client.requests[-1].request.group_name == 'arm'
+    trajectory = viewer._plan_record['trajectory'].joint_trajectory
+    assert set(trajectory.joint_names) == set(viewer.joint_limits)
+    assert all(point.positions[trajectory.joint_names.index('joint4')] == .87
+               for point in trajectory.points)
+    assert viewer.plan(dict.fromkeys(viewer.joint_limits, 0.))[0]
+    assert viewer._plan_client.requests[-1].request.group_name == 'arm_with_gripper'

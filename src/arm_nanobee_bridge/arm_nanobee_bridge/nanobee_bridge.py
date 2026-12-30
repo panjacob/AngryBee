@@ -319,7 +319,7 @@ class NanoBeeBridge(Node):
             except ProtocolError as exc:
                 if attempt == SETTINGS_ATTEMPTS:
                     raise
-                self.get_logger().warn(
+                self.get_logger().warning(
                     f'Board settings unreadable (attempt {attempt}/{SETTINGS_ATTEMPTS}), '
                     f'reading again: {exc}')
                 time.sleep(0.2)

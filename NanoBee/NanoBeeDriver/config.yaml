@@ -72,7 +72,7 @@ joints:
     homing_max_travel: 9500    # degrees from the top without the switch = error
     min_deg: -90
     max_deg: 90
-  joint4:                # wrist pitch
+  joint4:                # gripper motor, positive opens the jaws
     steps_per_deg: 10
     max_speed: 640
     max_accel: 5333

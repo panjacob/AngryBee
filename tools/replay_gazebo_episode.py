@@ -16,7 +16,9 @@ from urllib.request import build_opener, ProxyHandler, Request
 
 
 JOINTS = tuple(f'joint{i}' for i in range(1, 6))
+LAPA_JOINTS = ('joint1', 'joint2', 'joint3', 'joint5')
 GAZEBO_JOINT_ACTION = '/gazebo_arm_controller/follow_joint_trajectory'
+ARM_ACTION = '/arm_controller/fjt'
 GRIP, OPEN = '/api/grip_force', '/api/gripper'
 SAMPLE_NS = 100_000_000
 START_TOLERANCE_RAD = .02
@@ -41,7 +43,19 @@ class GripperEvent:
     holds: bool
 
 
-def read_samples(path):
+def arm_joints(config):
+    return LAPA_JOINTS if config.get('robot_name') == 'lapa' else JOINTS
+
+
+def read_samples(path, names=JOINTS):
+    if names == LAPA_JOINTS:
+        # Export also runs in a standalone training environment without ROS.
+        try:
+            from arm_gazebo.linkage import half_gap
+        except ModuleNotFoundError:
+            sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src/arm_gazebo'))
+            from arm_gazebo.linkage import half_gap
+
     samples = []
     with path.open() as stream:
         for index, line in enumerate(stream):
@@ -50,8 +64,9 @@ def read_samples(path):
                 raise ValueError('The recording has a missing or misordered observation.')
             joint_state = row['joints']
             positions = dict(zip(joint_state['names'], joint_state['positions_rad']))
-            joints = tuple(positions[name] for name in JOINTS)
-            opening = 1000 * (positions['gripper_left_joint'] + positions['gripper_right_joint'])
+            joints = tuple(positions[name] for name in names)
+            fingers = (positions['gripper_left_joint'], positions['gripper_right_joint'])
+            opening = 1000 * sum(map(half_gap, fingers) if names == LAPA_JOINTS else fingers)
             stamp = joint_state['source_stamp']
             sim_ns = stamp['sec'] * 10**9 + stamp['nanosec']
             received = row['time_s']
@@ -64,7 +79,7 @@ def read_samples(path):
             reference_joints = None
             if reference is not None:
                 target = dict(zip(reference['names'], reference['positions_rad']))
-                reference_joints = tuple(target[name] for name in JOINTS)
+                reference_joints = tuple(target[name] for name in names)
                 if not all(map(math.isfinite, reference_joints)):
                     raise ValueError(f'Invalid controller reference at observation {index}.')
             samples.append(Sample(received, sim_ns, joints, opening, reference_joints))
@@ -112,7 +127,7 @@ def make_replay(directory):
     if (metadata['status'] != 'complete' or not config['simulation']
             or not (config.get('banana') or {}).get('placement_target_mm')):
         raise ValueError('Choose a complete recording from the Gazebo Rubik scene.')
-    samples = read_samples(directory / 'samples.jsonl')
+    samples = read_samples(directory / 'samples.jsonl', arm_joints(config))
     times = [sample.recording_time for sample in samples]
     stages = []
     cursor = 0
@@ -162,12 +177,14 @@ class Panel:
                 or snapshot['plan']['state'] in ('planning', 'executing')
                 or snapshot['recording']['state'] in ('starting', 'recording', 'stopping')):
             raise RuntimeError('Wait for ongoing arm motion or recording to finish.')
+        if arm_joints(config) != arm_joints(recorded_config):
+            raise RuntimeError('The recording and the live Gazebo arm use different joint layouts.')
         for key in ('target_mm', 'placement_target_mm'):
             actual = cube.get(key)
             expected = recorded_config['banana'].get(key)
             if not actual or not expected or math.dist(actual, expected) > CUBE_TOLERANCE_MM:
                 raise RuntimeError('Restart the scene to match the recorded cube and platform positions.')
-        joints = tuple(snapshot['joints'][name]['position_rad'] for name in JOINTS)
+        joints = tuple(snapshot['joints'][name]['position_rad'] for name in arm_joints(config))
         if any(abs(actual-expected) > START_TOLERANCE_RAD
                for actual, expected in zip(joints, start_joints)):
             raise RuntimeError('Restart the scene to return the arm to the recorded start position.')
@@ -196,14 +213,15 @@ def execute(panel, config, opening, stages):
     from trajectory_msgs.msg import JointTrajectoryPoint
 
     live = panel.check_start(config, stages[0][0][0][1])
-    limits = tuple(tuple(map(math.radians, live['joint_limits_deg'][name])) for name in JOINTS)
+    names = arm_joints(live)
+    limits = tuple(tuple(map(math.radians, live['joint_limits_deg'][name])) for name in names)
     if any(not low-1e-4 <= q <= high+1e-4
            for points, _, _ in stages for _, joints in points
            for q, (low, high) in zip(joints, limits)):
         raise RuntimeError('The recording contains joint positions outside the Gazebo limits.')
     rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
     node = rclpy.create_node('replay_gazebo_episode')
-    client = ActionClient(node, FollowJointTrajectory, '/arm_controller/follow_joint_trajectory')
+    client = ActionClient(node, FollowJointTrajectory, ARM_ACTION)
     gazebo = ActionClient(node, FollowJointTrajectory, GAZEBO_JOINT_ACTION)
     handle = None
     pending = None
@@ -220,7 +238,7 @@ def execute(panel, config, opening, stages):
             print(f'Stage {index}/{len(stages)}: {elapsed:.1f} simulated seconds', flush=True)
             if len(points) > 1:
                 goal = FollowJointTrajectory.Goal()
-                goal.trajectory.joint_names = list(JOINTS)
+                goal.trajectory.joint_names = list(names)
                 for ns, joints in points:
                     seconds, nanos = divmod(ns, 10**9)
                     # ROS feedback can round a joint at its limit fractionally out of bounds.

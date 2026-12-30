@@ -12,7 +12,7 @@ from tempfile import TemporaryDirectory
 
 import numpy as np
 
-from replay_gazebo_episode import JOINTS, gripper_events, read_samples
+from replay_gazebo_episode import arm_joints, gripper_events, read_samples
 
 
 CAMERAS = {f'camera_{n}': f'observation.images.camera{n}' for n in range(1, 4)}
@@ -29,7 +29,8 @@ def prepare_episode(source, start, end):
     fps = metadata['fps']
     if not math.isfinite(fps) or fps <= 0 or int(fps) != fps:
         raise ValueError('The recording needs a positive integer frame rate.')
-    samples = read_samples(source / 'samples.jsonl')
+    names = arm_joints(config)
+    samples = read_samples(source / 'samples.jsonl', names)
     if len(samples) != metadata['counts']['samples']:
         raise ValueError('The sample count differs from the recording metadata.')
     times = [sample.recording_time for sample in samples]
@@ -42,7 +43,7 @@ def prepare_episode(source, start, end):
 
     events = gripper_events(source / 'actions.jsonl')
     event_times = [event.start for event in events]
-    states = np.empty((len(indices), 6), dtype=np.float32)
+    states = np.empty((len(indices), len(names) + 1), dtype=np.float32)
     actions = np.empty_like(states)
     use_reference = 'controller_reference' in metadata['topics']
     for row, i in enumerate(indices):
@@ -84,18 +85,21 @@ def write_dataset(episodes, root, repo_id):
         raise RuntimeError('Install LeRobot with its training extra in the model environment.') from exc
 
     first_metadata = episodes[0][1]
+    names = arm_joints(first_metadata['configuration'])
     specs = first_metadata['cameras']
     fps = first_metadata['fps']
     for source, metadata, *_ in episodes:
+        if arm_joints(metadata['configuration']) != names:
+            raise ValueError('The dataset cannot mix different Gazebo arm joint layouts.')
         if metadata['fps'] != fps or any(
                 metadata['cameras'][camera][dimension] != specs[camera][dimension]
                 for camera in CAMERAS for dimension in ('width', 'height')):
             raise ValueError(f'{source.name}: recording FPS or camera resolution differs.')
     features = {
-        'observation.state': {'dtype': 'float32', 'shape': (6,),
-                              'names': [*JOINTS, 'gripper_opening_m']},
-        'action': {'dtype': 'float32', 'shape': (6,),
-                   'names': [*JOINTS, 'gripper_hold']},
+        'observation.state': {'dtype': 'float32', 'shape': (len(names) + 1,),
+                              'names': [*names, 'gripper_opening_m']},
+        'action': {'dtype': 'float32', 'shape': (len(names) + 1,),
+                   'names': [*names, 'gripper_hold']},
     }
     for camera, key in CAMERAS.items():
         spec = specs[camera]
@@ -134,10 +138,10 @@ def write_dataset(episodes, root, repo_id):
             'source_first_frame': indices.start,
             'source_last_observation_frame': indices.stop-1,
             'source_last_action_frame': indices.stop,
-            'state': 'Five measured joint angles in radians and measured jaw opening in metres.',
-            'action': ('Five joint targets from the controller reference in radians, '
+            'state': f'{len(names)} measured joint angles in radians and measured jaw opening in metres.',
+            'action': (f'{len(names)} joint targets from the controller reference in radians, '
                        if 'controller_reference' in metadata['topics'] else
-                       'Five joint targets approximated by the next measured pose in radians, ')
+                       f'{len(names)} joint targets approximated by the next measured pose in radians, ')
                       + 'plus 0 for open or 1 for hold from confirmed gripper requests.',
         } for source, metadata, indices, *_ in episodes]
         if len(provenance) == 1:

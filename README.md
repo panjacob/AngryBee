@@ -1,6 +1,7 @@
 # ROS 2 3D-Printed Robotic Arm (MKS TinyBee + NanoBee)
 
-A 5-DOF 3D-printed robotic arm controlled from **ROS 2**. Joints use stepper motors driven by an
+A 3D-printed robotic arm with four positioning axes and a powered gripper, controlled from **ROS 2**.
+The stepper motors are driven by an
 **MKS TinyBee** (ESP32) running **NanoBee**, this project's own minimal firmware. A ROS 2 node
 translates joint commands into NanoBee step commands and reads joint positions back from
 NanoBee status reports.
@@ -13,6 +14,13 @@ NanoBee status reports.
         ▲                                                    │
         └──────────── status "<Idle P:...>" ◄────────────────┘
 ```
+
+The default [Lapa model](src/arm_description/urdf/lapa.urdf.xacro) uses the CAD meshes,
+joint axes and inertias. NanoBee drives the base, shoulder and elbow with `joint1`–`joint3`,
+the gripper opening with `joint4` and gripper roll with `joint5`. At zero, `tool0` is the
+nominal grasp point at **(0, 2, 810.5) mm** in `world`. Saved offsets for this model
+live in `~/.config/ros2_arm/lapa_tcps.json`. Check the jaw zero and gear ratio on
+your hardware before using the model for physical motion.
 
 ## Repository layout
 
@@ -63,7 +71,10 @@ ros2 launch arm_description display.launch.py
 # 2. Joint simulation, MoveIt planning and execution
 ros2 launch arm_start arm.launch.py
 
-# Optional: select the original primitive model instead
+# Legacy Gazebo recordings and checkpoints with five positioning axes
+ros2 launch arm_start arm.launch.py simulator:=gazebo scene:=rubik model:=arm_concept.urdf.xacro
+
+# Optional primitive model
 ros2 launch arm_start arm.launch.py model:=arm.urdf.xacro
 
 # Gazebo physics: table + banana, with MoveIt and the same web panel
@@ -92,8 +103,7 @@ To position a tool, select its **Active TCP**, enter all three **Target X/Y/Z [m
 coordinates in the displayed reference frame (normally `world`), then click
 **Preview TCP plan**, review RViz, and **Execute TCP plan**. **Use current TCP position**
 fills the fields from fresh state. The goal is the selected TCP origin including its
-saved offset; orientation is free for this 5-DOF arm, and the planned path need not
-be straight. Joint/TCP previews share one stored plan; target or tool changes require
+saved offset. The planner can choose the orientation and may follow a curved path. Joint/TCP previews share one stored plan; target or tool changes require
 a new preview. TCP offsets describe geometry, not additional tool collision bodies.
 For a headless run, use `rviz:=false`; change the panel port with `web_port:=8081`.
 
