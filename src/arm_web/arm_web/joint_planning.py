@@ -8,7 +8,7 @@ def joint_limits_from_urdf(urdf):
     root = ET.fromstring(urdf)
     limits = {}
     for joint in root.findall('joint'):
-        if joint.get('type') not in ('revolute', 'prismatic'):
+        if joint.find('mimic') is not None or joint.get('type') not in ('revolute', 'prismatic'):
             continue
         limit = joint.find('limit')
         if limit is None:

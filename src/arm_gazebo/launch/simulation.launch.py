@@ -4,6 +4,7 @@ import os
 import shutil
 import tempfile
 import uuid
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from ament_index_python.packages import get_package_share_directory
@@ -67,7 +68,7 @@ def _start(context):
     controllers = Node(
         package='controller_manager', executable='spawner', output='screen',
         arguments=['joint_state_broadcaster', 'gazebo_arm_controller', 'gazebo_gripper_controller',
-                   '--param-file', str(share / 'config/controllers.yaml'),
+                   '--param-file', LaunchConfiguration('controllers_file', default=str(share / 'config/controllers.yaml')).perform(context),
                    '--controller-manager-timeout', '90', '--switch-timeout', '30'],
         # Lyrical forwards the spawner's ROS parameter files to controllers.
         # A generated use_sim_time-only file would replace their configuration.
@@ -86,7 +87,9 @@ def _start(context):
             package='arm_gazebo', executable='scene_manager', name='arm_gazebo',
             remappings=[('robot_description', description_topic)],
             parameters=[{'scene_config': scene_path, 'rubik_cube_start': cube_start,
-                         'use_sim_time': True}], output='screen')]
+                         'use_sim_time': True,
+                         'hinged_gripper': bool(description and
+                             ET.fromstring(description).get('name') == 'lapa')}], output='screen')]
 
     image_bridge = []
     if cameras:
@@ -134,6 +137,7 @@ def _start(context):
 def generate_launch_description():
     share = Path(get_package_share_directory('arm_gazebo'))
     return LaunchDescription([
+        DeclareLaunchArgument('controllers_file', default_value=str(share / 'config/controllers.yaml')),
         DeclareLaunchArgument('gazebo_gui', default_value='true', choices=['true', 'false']),
         DeclareLaunchArgument('camera', default_value='true'),
         DeclareLaunchArgument('scene_config', default_value=str(share / 'config/scene.yaml')),

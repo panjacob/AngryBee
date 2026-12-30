@@ -1,9 +1,8 @@
-cd ~/ROS2 && source install/setup.bash
-ros2 launch arm_start arm.launch.py use_hardware:=false simulator:=gazebo rviz:=false# Gazebo: table and banana
+# Gazebo tabletop scenes
 
 The Gazebo backend extends the existing MoveIt/web workflow with a physical arm
 model on a separate stand, a table, floor and a curved banana. It uses the same
-`/arm_controller/follow_joint_trajectory` action as the simple simulator and the NanoBee bridge.
+`/arm_controller/fjt` action as the simple simulator and the NanoBee bridge.
 The default simple simulator remains available without launching Gazebo.
 
 ## Install and launch
@@ -40,12 +39,12 @@ such as `web_port:=8082`. Open the address shown in the `Web viewer at` log line
 ## Camera in the web panel
 
 The **Cameras** section follows the order of the `cameras` list in
-`src/arm_gazebo/config/scene.yaml`. The default scene has three RGB cameras at
+`src/arm_gazebo/config/lapa_scene.yaml`. The default scene has three RGB cameras at
 640 × 480 and 15 frames per simulated second.
 
 | Panel | Default view | Raw ROS topic |
 | --- | --- | --- |
-| Camera 1 | Along local `tool0` +Z, 5 mm in front of the flange. | `/camera_1/image_raw` |
+| Camera 1 | Attached to `link5`, looking between the jaws. | `/camera_1/image_raw` |
 | Camera 2 | Fixed oblique view of the arm and table. | `/camera_2/image_raw` |
 | Camera 3 | Fixed view straight down over the centre of the default table. | `/camera_3/image_raw` |
 
@@ -83,9 +82,9 @@ In the Rubik scene, Camera 3 looks horizontally across the table from the cube s
 The 40 mm cube is a dynamic rigid body with six coloured 3 × 3 faces. The
 82.5 × 82.5 mm teal platform is 100 mm tall. Viewed from the robot towards the
 table, the cube starts on the right at Y=-100 mm and the platform is on the left
-at Y=100 mm. Both are about 280 mm from the robot's vertical axis and are
+at Y=100 mm. Both are about 530 mm from the robot's vertical axis and are
 represented in the MoveIt collision scene. Use the gripper-centre TCP for pickup
-and placement. The platform target in the panel is at X=261.5, Y=100, Z=122 mm,
+and placement. The platform target in the panel is at X=520, Y=100, Z=122 mm,
 2 mm above the nominal resting centre of the cube. Align the cube with the platform, lower
 it over the centre and release it. The panel shows **Placed on platform**
 once the released cube rests at platform height with its centre above the
@@ -105,10 +104,10 @@ Select one of three cube spawn locations when launching Gazebo:
 ros2 launch arm_start arm.launch.py simulator:=gazebo scene:=rubik rubik_cube_start:=left
 ```
 
-In the TCP card select `gripper_center` and open **Presets**. Use
-**Above Rubik’s cube**, **Start left of cube**, or **Start right of cube**.
-The side presets offset the current cube target by 30 mm in world Y,
-and all three align the gripper vertically. Preview and execute the plan,
+In the TCP card select `tool0` and open **Presets**. Use **Above Rubik’s cube**,
+**Start left of cube**, or **Start right of cube**. The side presets offset the
+current cube target by 30 mm in world Y. Lapa has no pitch wrist, so the
+planner chooses a reachable orientation. Preview and execute the plan,
 then open the jaws and start recording. Between trials, stop the recording
 and release the cube. In **Cameras**, choose **Cube start** and click
 **Reset episode**. Wait for the reset confirmation, then plan the next arm
@@ -133,7 +132,8 @@ after release and retreat.
 
 ### Test a trained SmolVLA checkpoint in Gazebo
 
-Start the Rubik scene, reset the cube to **Center**, execute **Above Rubik’s cube**
+For the legacy `rubik_v2` and `rubik_pi05` checkpoints, start the Rubik scene with
+`model:=arm_concept.urdf.xacro`, reset the cube to **Center**, execute **Above Rubik’s cube**
 with `gripper_center`, and open the jaws to 62 mm. In a separate terminal at the
 repository root run:
 
@@ -194,7 +194,7 @@ python tools/export_gazebo_lerobot.py \
 ```
 
 Add `--inspect` to check the selected samples without writing a dataset. The
-export uses the three recorded cameras, five measured joint angles and measured
+export uses the three recorded cameras, four measured arm angles (five for legacy recordings) and measured
 jaw opening. Training actions use the recorded Gazebo controller targets and
 confirmed gripper requests. This older recording approximates the arm targets
 with the next measured joint pose. Pass several recording directories as
@@ -233,9 +233,9 @@ actions for the following two seconds.
 
 ## Arm stand
 
-The stand is centred under `base_link` at the world origin. Its 240 × 240 mm
+The stand is centred under `base_link` at the world origin. Its 430 × 240 mm
 plate is level with the tabletop and its four legs reach the shared floor.
-The 40 mm gap separates the stand from the table. Both objects are included in
+The 45 mm gap separates the stand from the table. Both objects are included in
 the MoveIt planning scene, with base contact allowed for the stand.
 Set `stand.size` to change the plate dimensions in metres. Scene files without
 `stand` use the original table-mounted layout.
@@ -254,13 +254,16 @@ Set `stand.size` to change the plate dimensions in metres. Scene files without
 6. **STOP** cancels the trajectory controller's action goals; the controller holds
    position. A new preview is required after STOP.
 
-The tool0 frame is the flange endpoint. To plan using the centre of the
-gripper pads, save a TCP offset with X=0, Y=0, Z=72 mm and zero rotation.
-Orientation remains free for the 5-DOF arm.
+On Lapa, `tool0` already marks the nominal grasp centre. The 72 mm offset
+from the flange applies only to the legacy concept gripper.
 
 ## Gripper
 
-The **Gripper** card controls two simulated linear jaws. Use **Open**, **Close**
+The **Gripper** card controls two simulated finger pivots. The trajectory
+controller drives joints 1, 2, 3 and 5. Gazebo applies torque to each finger
+independently for contact feedback. The linkage converts angles to jaw opening
+and desired pad forces to pivot torques. The simulation keeps the original
+command range inside the mechanical stops. Use **Open**, **Close**
 or **Set opening** to command a gap between 16 and 64 mm. The opening readout
 comes from joint feedback. STOP cancels both arm and gripper motion.
 
@@ -317,20 +320,20 @@ STOP clears jogging and cancels the planned trajectory, including a plan whose
 controller acceptance is still pending. A held external `/jog` publisher must send
 a neutral command before resuming after STOP; the web panel does this automatically.
 
-The motion adapter owns the public `/arm_controller/follow_joint_trajectory`
+The motion adapter owns the public `/arm_controller/fjt`
 action. It forwards plans to the internal `gazebo_arm_controller` and sends short
 jog segments to that controller only while no plan owns it. Avoid commanding the
 internal controller directly: that bypasses this arbitration.
 
 ## Scene and coordinate conventions
 
-`src/arm_gazebo/config/scene.yaml` sets the placements for both Gazebo and
+`src/arm_gazebo/config/lapa_scene.yaml` sets the placements for both Gazebo and
 MoveIt. The scene uses local assets. The table and floor use boxes. RViz shows
 the same banana collision sections that Gazebo uses.
 
 - `world` is at the robot mounting plane, with the tabletop at **z=0**.
 - The floor is at **z=-0.75 m**; the robot base is fixed to the world.
-- The banana model origin defaults to **(0.28, 0, 0.021) m**; its curved centreline
+- The banana model origin defaults to **(0.53, 0, 0.021) m**; its curved centreline
   bends toward positive Y.
 - Only the base/table mounting contact is allowed in MoveIt. The other arm links
   must avoid the table. Existing robot self-collision rules are preserved.

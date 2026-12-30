@@ -13,7 +13,7 @@ function element(id) {
   if (!elements.has(id)) elements.set(id, {
     _value: '', get value() { return this._value; }, set value(v) { this._value = String(v); },
     textContent: '', style: {}, disabled: false, validity: {badInput: false},
-    setAttribute(k, v) { this[k] = v; }, focus() { focused = this; }, replaceChildren() {}, append() {},
+    setAttribute(k, v) { this[k] = v; }, focus() { focused = this; }, replaceChildren() {}, append() {}, insertBefore() {},
     querySelectorAll() { return id === 'tcpPoseTable' ? [element('testTcpJog')] : []; },
   });
   return elements.get(id);
@@ -187,6 +187,10 @@ async function main() {
   assert.equal(element('tcpTargetY').value, '-105.00');
   assert.equal(run('readTcpTargets().rubik_start'), 'right');
   run('tcpTargetChanged()');
+  assert.equal(run('readTcpTargets().rubik_start'), undefined);
+  run(`config.robot_name = 'lapa'; config.selected_tcp = latestTcpName = 'tool0';
+    useTcpPreset('left')`);
+  assert.equal(element('tcpTargetY').value, '-45.00');
   assert.equal(run('readTcpTargets().rubik_start'), undefined);
   run(`config.selected_tcp = latestTcpName = 'gripper';`);
   // Gazebo enables Jog independently of direct target moves and gamepad control.

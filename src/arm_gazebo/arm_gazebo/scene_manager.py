@@ -120,7 +120,8 @@ class SceneManager(Node):
         settings = scene[self._object_id]
         dynamic = settings.get('dynamic', False)
         self._gripper = Gripper(self, settings.get('hold_force_n') if dynamic else None,
-                                object_name=self._object_id)
+                                object_name=self._object_id,
+                                hinged=self.declare_parameter('hinged_gripper', False).value)
         self._banana = GraspObject(self, scene, self._gripper) if dynamic else None
         self._banana_synced = None
         self._installed = False

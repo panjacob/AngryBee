@@ -1,4 +1,4 @@
-"""Drive Gazebo's linear jaws with bounded effort in opening and force modes."""
+"""Drive Gazebo's jaws with bounded effort in opening and force modes."""
 
 import math
 
@@ -7,6 +7,8 @@ from rclpy.action import ActionServer, CancelResponse, GoalResponse
 from rclpy.task import Future
 from sensor_msgs.msg import JointState
 from std_msgs.msg import Float64MultiArray
+
+from arm_gazebo.linkage import half_gap, lever
 
 JOINTS = ('gripper_left_joint', 'gripper_right_joint')
 MIN_POSITION, MAX_POSITION = .008, .032
@@ -81,7 +83,11 @@ def jaw_effort(position, velocity, target, force, contact, measured, minimum=MIN
 
 
 class Gripper:
-    def __init__(self, node, hold_force, *, object_name='banana'):
+    hinged = False
+
+    def __init__(self, node, hold_force, *, object_name='banana', hinged=False):
+        self.hinged = hinged
+        self._levers = (0., 0.)
         self.node = node
         self.positions = None
         self.velocities = (0., 0.)
@@ -128,6 +134,10 @@ class Gripper:
             return
         self.positions = tuple(positions[name] for name in JOINTS)
         self.velocities = tuple(velocities[name] for name in JOINTS)
+        if self.hinged:
+            self._levers = tuple(map(lever, self.positions))
+            self.positions = tuple(map(half_gap, self.positions))
+            self.velocities = tuple(v * r for v, r in zip(self.velocities, self._levers))
         self._stamp = self._now()
 
     def _accept(self, valid):
@@ -139,13 +149,18 @@ class Gripper:
         self._reserved_generation = self._generation
         return GoalResponse.ACCEPT
 
+    def _distances(self, point):
+        return tuple(map(half_gap, point.positions)) if self.hinged else point.positions
+
     def _accept_move(self, goal):
         trajectory = goal.trajectory
         return self._accept(
             list(trajectory.joint_names) == list(JOINTS) and len(trajectory.points) == 1
             and len(trajectory.points[0].positions) == 2
-            and all(MIN_POSITION <= value <= MAX_POSITION
-                    for value in trajectory.points[0].positions))
+            and all(math.isfinite(q) and (not self.hinged or math.radians(-28) <= q <= math.radians(20))
+                    for q in trajectory.points[0].positions)
+            and all(MIN_POSITION - 1e-10 <= value <= MAX_POSITION + 1e-10
+                    for value in self._distances(trajectory.points[0])))
 
     def _accept_force(self, goal):
         return self._accept(0 < goal.command.max_effort <= MAX_FORCE)
@@ -200,7 +215,7 @@ class Gripper:
             self._publish_efforts((0., 0.))
             self._start = self._now()
             self._from = self.positions
-            self._to = tuple(map(position_target, goal.request.trajectory.points[0].positions))
+            self._to = tuple(map(position_target, self._distances(goal.request.trajectory.points[0])))
             self._closing = (self.hold_force is not None
                              and sum(self._from) - sum(self._to) > POSITION_DEADBAND)
             self._contact_since = None
@@ -242,7 +257,9 @@ class Gripper:
 
     def _publish_efforts(self, efforts):
         self.efforts = tuple(efforts)
-        self._publisher.publish(Float64MultiArray(data=list(self.efforts)))
+        commands = ([force * r for force, r in zip(self.efforts, self._levers)]
+                    if self.hinged else list(self.efforts))
+        self._publisher.publish(Float64MultiArray(data=commands))
 
     def _hold_on_contact(self, now, bilateral):
         if (not self._closing or not bilateral

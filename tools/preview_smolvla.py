@@ -61,8 +61,8 @@ def main():
             reference = np.asarray([dataset.get_raw_item(j)['action'] for j in range(i, i+count)])
             if not np.isfinite(prediction).all():
                 raise ValueError(f'Non-finite action prediction at frame {i}.')
-            mae_deg = float(np.degrees(np.mean(np.abs(prediction[:, :5]-reference[:, :5]))))
-            matching_grip = float(np.mean((prediction[:, 5] >= .5) == (reference[:, 5] >= .5)))
+            mae_deg = float(np.degrees(np.mean(np.abs(prediction[:, :-1]-reference[:, :-1]))))
+            matching_grip = float(np.mean((prediction[:, -1] >= .5) == (reference[:, -1] >= .5)))
             comparisons.append({
                 'frame_index': i, 'time_s': i/dataset.fps, 'joint_mae_deg': mae_deg,
                 'grip_agreement': matching_grip, 'predicted': prediction.tolist(),

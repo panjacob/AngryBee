@@ -30,3 +30,7 @@ Thumbs.db
 docs/agent-log/
 AGENTS.md
 docs/agent-config-logging.patch
+
+# Local CAD export and merge backups
+/lapa_urdf.zip
+*.orig

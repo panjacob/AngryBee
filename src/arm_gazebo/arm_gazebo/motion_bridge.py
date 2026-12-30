@@ -30,7 +30,7 @@ class MotionBridge:
         self._joint_feedback = {}
         group = ReentrantCallbackGroup()
         self.client = ActionClient(node, FollowJointTrajectory,
-                                   '/gazebo_arm_controller/fjt',
+                                   '/gazebo_arm_controller/follow_joint_trajectory',
                                    callback_group=group)
         self.server = ActionServer(
             node, FollowJointTrajectory, '/arm_controller/fjt',

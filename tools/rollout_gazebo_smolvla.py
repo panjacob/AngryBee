@@ -16,7 +16,8 @@ import time
 import numpy as np
 
 from export_gazebo_lerobot import CAMERAS
-from replay_gazebo_episode import GAZEBO_JOINT_ACTION, GRIP, JOINTS, OPEN, Panel, placement_result
+from replay_gazebo_episode import (ARM_ACTION, GAZEBO_JOINT_ACTION, GRIP, JOINTS, LAPA_JOINTS,
+                                   OPEN, Panel, arm_joints, placement_result)
 
 
 TASK = 'Pick up the cube and place it on the platform.'
@@ -24,7 +25,6 @@ FPS = 15
 CHUNK_STEPS = 8
 MAX_SPEED_RAD_S = math.radians(20)
 OPENING_MM = 62.
-ARM_ACTION = '/arm_controller/follow_joint_trajectory'
 DEFAULT_CHECKPOINT = Path('Recordings/runs/rubik_v2/checkpoints/last/pretrained_model')
 
 
@@ -38,16 +38,18 @@ def load_policy(checkpoint, device):
     config = PreTrainedConfig.from_pretrained(checkpoint, local_files_only=True)
     if config.type not in ('smolvla', 'pi05'):
         raise ValueError(f'Unsupported Rubik policy type: {config.type}.')
+    layouts = {(len(names) + 1,): names for names in (JOINTS, LAPA_JOINTS)}
     if (set(config.image_features) != set(CAMERAS.values())
-            or config.robot_state_feature is None or config.robot_state_feature.shape != (6,)
-            or config.action_feature is None or config.action_feature.shape != (6,)):
-        raise ValueError('Use a trained Rubik checkpoint with three cameras and six state/action dimensions.')
+            or config.robot_state_feature is None or tuple(config.robot_state_feature.shape) not in layouts
+            or config.action_feature is None or config.action_feature.shape != config.robot_state_feature.shape):
+        raise ValueError('Use a trained Rubik checkpoint with three cameras and matching state/action dimensions.')
+    names = layouts[tuple(config.action_feature.shape)]
     config.device = device
     policy_class = get_policy_class(config.type)
     if config.type == 'pi05':
         from load_gazebo_pi05 import load_pi05
 
-        if config.action_feature_names != [*JOINTS, 'gripper_hold'] or config.use_relative_actions:
+        if config.action_feature_names != [*names, 'gripper_hold'] or config.use_relative_actions:
             raise ValueError('Pi0.5 must use absolute joint targets followed by gripper_hold.')
         policy = load_pi05(policy_class, checkpoint, config)
     else:
@@ -71,7 +73,8 @@ def model_worker(checkpoint):
         device = 'cuda' if torch.cuda.is_available() else 'cpu'
         torch.manual_seed(0)
         policy, pre, post = load_policy(checkpoint, device)
-        print(json.dumps({'device': device, 'policy': policy.config.type}), file=reply, flush=True)
+        print(json.dumps({'device': device, 'policy': policy.config.type,
+                          'dimensions': policy.config.action_feature.shape[0]}), file=reply, flush=True)
         for line in sys.stdin:
             request = json.loads(line)
             observations = {'observation.state': torch.tensor(request['state'], dtype=torch.float32),
@@ -128,7 +131,7 @@ def panel_state(panel):
     if snapshot['joints_age'] is None or snapshot['joints_age'] > .5:
         raise RuntimeError('No fresh joint state from Gazebo.')
     opening = (config.get('gripper') or {}).get('opening_mm')
-    joints = [snapshot['joints'][name]['position_rad'] for name in JOINTS]
+    joints = [snapshot['joints'][name]['position_rad'] for name in arm_joints(config)]
     if opening is None or not all(map(math.isfinite, (*joints, opening))):
         raise RuntimeError('No valid joint or gripper state from Gazebo.')
     return snapshot, cube, np.asarray([*joints, opening / 1000])
@@ -148,17 +151,17 @@ def observe(panel, snapshot, state):
 
 def plan_chunk(actions, state, limits, holding):
     actions = np.asarray(actions, dtype=float)
-    if actions.shape != (CHUNK_STEPS, 6) or not np.isfinite(actions).all():
+    if actions.shape != (CHUNK_STEPS, len(limits) + 1) or not np.isfinite(actions).all():
         raise RuntimeError('The policy returned an invalid action chunk.')
     grip = actions[:, -1] >= .5
     # Debounce the binary grip command and reobserve immediately after changing it.
     grip_at = next((i + 1 for i in range(2, len(grip)) if np.all(grip[i-2:i+1] != holding)), None)
-    raw = actions[:, :len(JOINTS)]
+    raw = actions[:, :-1]
     padded = np.pad(raw, ((1, 1), (0, 0)), mode='edge')
     smooth = np.median(np.stack([padded[:-2], raw, padded[2:]]), axis=0)
     low, high = limits.T
-    current = np.clip(state[:len(JOINTS)], low, high)
-    if np.max(np.abs(current - state[:len(JOINTS)])) > .002:
+    current = np.clip(state[:-1], low, high)
+    if np.max(np.abs(current - state[:-1])) > .002:
         raise RuntimeError('Measured Gazebo joints exceed their limits.')
     points = [current]
     step = MAX_SPEED_RAD_S / FPS
@@ -188,7 +191,7 @@ def gazebo_client():
         rclpy.try_shutdown()
 
 
-def move(node, client, points):
+def move(node, client, points, names):
     import rclpy
     from action_msgs.msg import GoalStatus
     from builtin_interfaces.msg import Duration
@@ -196,7 +199,7 @@ def move(node, client, points):
     from trajectory_msgs.msg import JointTrajectoryPoint
 
     goal = FollowJointTrajectory.Goal()
-    goal.trajectory.joint_names = list(JOINTS)
+    goal.trajectory.joint_names = list(names)
     for i, joints in enumerate(points):
         sec, nanosec = divmod(round(i * 1e9 / FPS), 10**9)
         goal.trajectory.points.append(JointTrajectoryPoint(
@@ -228,7 +231,8 @@ def rollout(panel, worker, max_chunks, motion=None):
                 return
             if holding and cube.get('outcome') in ('slipped', 'crushed'):
                 raise RuntimeError(placement_result(cube))
-            limits = np.radians([snapshot['config']['joint_limits_deg'][name] for name in JOINTS])
+            names = arm_joints(snapshot['config'])
+            limits = np.radians([snapshot['config']['joint_limits_deg'][name] for name in names])
             request = observe(panel, snapshot, state)
             worker.stdin.write(json.dumps(request) + '\n')
             worker.stdin.flush()
@@ -245,7 +249,7 @@ def rollout(panel, worker, max_chunks, motion=None):
             if np.max(np.abs(state[:-1] - fresh[:-1])) > .02 or abs(state[-1]-fresh[-1]) > .003:
                 raise RuntimeError('The arm or jaws moved while the policy was predicting.')
             command_pending = True
-            move(*motion, points)
+            move(*motion, points, names)
             if grip is not None:
                 panel_state(panel)
                 body = {'force_n': 4.} if grip else {'opening_mm': OPENING_MM}
@@ -288,9 +292,12 @@ def main():
     try:
         os.environ.setdefault('ROS_DOMAIN_ID', '42')
         panel = Panel(args.web_port)
-        panel_state(panel)
+        _, _, state = panel_state(panel)
         with start_worker(args.model_python.expanduser(), checkpoint) as worker:
             ready = worker_reply(worker, 180)
+            if ready['dimensions'] != len(state):
+                raise RuntimeError('Checkpoint and Gazebo joints differ. For legacy recordings '
+                                   'launch with model:=arm_concept.urdf.xacro.')
             print(f'{ready["policy"]} ready on {ready["device"]}.', flush=True)
             if args.execute:
                 with gazebo_client() as motion:

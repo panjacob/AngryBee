@@ -297,15 +297,24 @@ class WebViewer(Node):
         self._force_client = None
         if self.require_scene_ready and all(name in self.joint_limits for name in GRIPPER_JOINTS):
             bounds = [self.joint_limits.pop(name) for name in GRIPPER_JOINTS]
-            self._gripper_range = (2000 * max(lo for lo, _ in bounds),
-                                   2000 * min(hi for _, hi in bounds))
+            if self.robot_name == 'lapa':
+                # The force controller works within the same 16–64 mm window
+                # on both grippers, inside the Lapa linkage's mechanical travel.
+                from arm_gazebo.gripper import MIN_POSITION, MAX_POSITION
+                self._gripper_range = (2000 * MIN_POSITION, 2000 * MAX_POSITION)
+            else:
+                self._gripper_range = (2000 * max(lo for lo, _ in bounds),
+                                       2000 * min(hi for _, hi in bounds))
             self._gripper_client = ActionClient(
                 self, FollowJointTrajectory, '/gazebo_gripper_controller/follow_joint_trajectory')
             self._force_client = ActionClient(self, GripperCommand, f'{bridge_ns}/grip_force')
             self.create_subscription(String, f'{bridge_ns}/banana_state',
                                      lambda msg: self.store.update_status('banana_state', msg.data),
                                      10)
-        self._point_kinematics = PointKinematics(urdf, self.joint_limits)
+        arm_limits = self.joint_limits.copy()
+        if self.robot_name == 'lapa':
+            arm_limits.pop('joint4', None)
+        self._point_kinematics = PointKinematics(urdf, arm_limits)
         self._plan_generation = 0
         self._plan_lock = threading.Lock()
         self._plan_state_lock = threading.Lock()
@@ -692,6 +701,7 @@ class WebViewer(Node):
         banana = self._banana_state()
         reset = getattr(self, '_trigger_clients', {}).get('reset_cube_center')
         return {
+            'robot_name': self.robot_name,
             'home_joints': home_joints,
             'set_zero_available': self.set_zero_available,
             'endstops': self.endstop_joints(home_joints),
@@ -741,6 +751,9 @@ class WebViewer(Node):
         positions = [state['joints'].get(name, {}).get('position_rad') for name in GRIPPER_JOINTS]
         fresh = (state['joints_age'] is not None and state['joints_age'] < 0.5
                  and all(position is not None and math.isfinite(position) for position in positions))
+        if fresh and self.robot_name == 'lapa':
+            from arm_gazebo.linkage import half_gap
+            positions = list(map(half_gap, positions))
         return {
             'min_mm': self._gripper_range[0],
             'max_mm': self._gripper_range[1],
@@ -959,7 +972,11 @@ class WebViewer(Node):
         try:
             goal = FollowJointTrajectory.Goal()
             goal.trajectory.joint_names = list(GRIPPER_JOINTS)
-            point = JointTrajectoryPoint(positions=[opening_mm / 2000] * 2)
+            position = opening_mm / 2000
+            if self.robot_name == 'lapa':
+                from arm_gazebo.linkage import hinge_angle
+                position = hinge_angle(position)
+            point = JointTrajectoryPoint(positions=[position] * 2)
             point.time_from_start.sec = 1
             point.time_from_start.nanosec = 200_000_000
             goal.trajectory.points = [point]
@@ -1161,6 +1178,8 @@ class WebViewer(Node):
             preset = values.get('rubik_start')
             if preset is not None:
                 targets = rubik_start_targets(self._banana_state())
+                if self.robot_name == 'lapa':
+                    raise ValueError('Lapa has no wrist pitch. Use the pickup position with free orientation.')
                 if (self.reference_frame != 'world' or tcp['name'] != 'gripper_center'
                         or not isinstance(preset, str) or preset not in targets):
                     raise ValueError('Rubik start presets require a fresh cube pose and the gripper_center TCP.')
@@ -1211,7 +1230,8 @@ class WebViewer(Node):
             return False, 'Planning invalidated by another command.', None
 
         goal = MoveGroup.Goal()
-        goal.request.group_name = 'arm'
+        jaw_motor = self.robot_name == 'lapa' and 'joint4' in self.joint_limits
+        goal.request.group_name = 'arm_with_gripper' if jaw_motor and not tcp_goal else 'arm'
         goal.request.pipeline_id = 'ompl'
         goal.request.allowed_planning_time = 5.0
         goal.request.num_planning_attempts = 1
@@ -1227,7 +1247,7 @@ class WebViewer(Node):
                 JointConstraint(joint_name=name, position=position, weight=1.0,
                                 tolerance_above=TCP_STEP_JOINT_RANGE_RAD,
                                 tolerance_below=TCP_STEP_JOINT_RANGE_RAD)
-                for name, position in current.items()]
+                for name, position in current.items() if name in self._point_kinematics.names]
         # Each Constraints entry is an alternative goal. MoveIt checks joint
         # bounds, robot/world collisions and the entire path to these candidates.
         for target in targets:
@@ -1268,6 +1288,18 @@ class WebViewer(Node):
         points = result.planned_trajectory.joint_trajectory.points
         if not points:
             return False, 'MoveIt returned an empty trajectory.', None
+        if tcp_goal and jaw_motor:
+            # The NanoBee and simple simulator require a full five-motor
+            # trajectory. Hold the measured jaw angle throughout the TCP move.
+            trajectory = result.planned_trajectory.joint_trajectory
+            if set(trajectory.joint_names) != set(self._point_kinematics.names):
+                return False, 'Unexpected joints in the TCP plan.', None
+            trajectory.joint_names.append('joint4')
+            for point in points:
+                point.positions.append(current['joint4'])
+                for field in (point.velocities, point.accelerations, point.effort):
+                    if field:
+                        field.append(0.)
         if relative:
             joint_names = result.planned_trajectory.joint_trajectory.joint_names
             try:

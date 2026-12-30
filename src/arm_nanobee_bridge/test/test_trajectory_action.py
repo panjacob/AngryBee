@@ -17,7 +17,7 @@ from sensor_msgs.msg import JointState
 from std_srvs.srv import SetBool, Trigger
 from trajectory_msgs.msg import JointTrajectoryPoint
 
-from arm_nanobee_bridge.nanobee_bridge import NanoBeeBridge
+from arm_nanobee_bridge.nanobee_bridge import NanoBeeBridge, SETTINGS_ATTEMPTS
 
 sys.path.insert(0, os.path.dirname(__file__))
 from fake_nanobee import FakeNanoBee  # noqa: E402
@@ -127,7 +127,7 @@ def test_corrupted_settings_dump_is_read_again(rig):
     assert res.success, res.message
     assert rig.fake.lines.count('SETTINGS?') == reads + 3
 
-    rig.fake.corrupt_settings = 3
+    rig.fake.corrupt_settings = SETTINGS_ATTEMPTS
     res = call(rig.bridge._on_reload_settings)
     assert not res.success and 'not valid YAML' in res.message
 

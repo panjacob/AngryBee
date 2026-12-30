@@ -1853,7 +1853,8 @@ function tcpPresetTarget(preset) {
   if (config.reference_frame !== 'world') return null;
   if (preset === 'pickup') return config.demo_target_mm;
   if (preset === 'platform') return config.banana?.placement_target_mm;
-  if (config.selected_tcp === 'gripper_center') return config.rubik_start_targets_mm?.[preset];
+  const graspTcp = config.robot_name === 'lapa' ? 'tool0' : 'gripper_center';
+  if (config.selected_tcp === graspTcp) return config.rubik_start_targets_mm?.[preset];
   return null;
 }
 
@@ -1872,7 +1873,7 @@ function useTcpPreset(preset) {
   if (!target || executionPending) return;
   fillTcpTargets(target);
   const start = preset === 'pickup' ? 'center' : preset;
-  if (config.selected_tcp === 'gripper_center' && config.rubik_start_targets_mm?.[start]) {
+  if (config.robot_name !== 'lapa' && config.selected_tcp === 'gripper_center' && config.rubik_start_targets_mm?.[start]) {
     rubikStartPreset = start;
     $('tcpPlanHelp').textContent = 'The preview aligns the gripper vertically above the cube.';
   }

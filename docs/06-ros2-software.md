@@ -4,7 +4,7 @@
 
 | Package | Type | Purpose |
 |---------|------|---------|
-| `arm_description` | ament_cmake | `urdf/arm.urdf.xacro`, `meshes/`, `launch/display.launch.py` |
+| `arm_description` | ament_cmake | `urdf/lapa.urdf.xacro`, `meshes/`, `launch/display.launch.py` |
 | `arm_sim` | ament_python | Joint simulator for panel direct/jog/gamepad commands; publishes `/joint_states` |
 | `arm_nanobee_bridge` | ament_python | `nanobee_bridge` node; `nanobee_protocol.py` and `trajectory.py` (pure, unit tested) |
 | `arm_start` | ament_cmake | `launch/arm.launch.py`, `config/nanobee_bridge.yaml`, `scripts/attach_board.sh`, `scripts/attach_camera.sh`, `scripts/camera_driver.sh` |
@@ -430,12 +430,17 @@ controls work without the board; RViz shows the same positions. The simulation h
 endstops or physical dynamics. `use_hardware:=true` selects the NanoBee bridge instead;
 it serves the same action name, so MoveIt's controller configuration is shared.
 
-The default model is `arm_concept.urdf.xacro`, which uses the meshes exported from
-Blender. Pass `model:=arm.urdf.xacro` to either launch file to inspect the original
-primitive model. Both models retain the same joint names, axes and limits. The joint limits
-are xacro args (`urdf/joint_limits.xacro`); `arm.launch.py` sets them from the NanoBee
-config.yaml `joints.jointN.min_deg`/`max_deg` (launch argument `board_config`), so planning and
-the board use the same range. Relaunch after changing them.
+The default `lapa.urdf.xacro` uses the CAD model. The `arm` chain contains joints
+1, 2, 3 and 5 (Z, X, X, Z). In the simple simulator and on NanoBee,
+`arm_with_gripper` includes the jaw pinion on joint 4. TCP trajectories hold its measured
+angle. The CAD ratio gives a left finger angle of 28° minus one third of the motor angle.
+The software assumes closed jaws at motor zero. Verify this calibration on the machine.
+
+The launch intersects the CAD travel with the NanoBee `min_deg` and `max_deg` values
+in `board_config`. Relaunch after changing them. The firmware retains its own limits.
+The model uses `tool0` at the CAD frame `tcp`, with offsets stored in
+`~/.config/ros2_arm/lapa_tcps.json`. The legacy `model:=arm_concept.urdf.xacro` and
+`model:=arm.urdf.xacro` use a pitch wrist on joint 4 and the original TCP file.
 
 For physics and controller testing, launch with `simulator:=gazebo`. See the
 [Gazebo guide](09-gazebo.md) for the tabletop scene, joint jog, and TCP approach task.

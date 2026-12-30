@@ -1,0 +1,290 @@
+<?xml version="1.0"?>
+<!-- Lapa, based on lapa_prosta_ros.urdf. Mesh coordinates are in metres.
+     Keep the NanoBee joint numbers, including J3 (joint4) for the jaw motor. -->
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro" name="lapa">
+  <xacro:arg name="lapa" default="true"/>
+  <xacro:include filename="gazebo_control.xacro"/>
+  <xacro:arg name="joint4_min_deg" default="0"/>
+  <xacro:arg name="joint4_max_deg" default="144"/>
+  <xacro:include filename="joint_limits.xacro"/>
+
+  <xacro:macro name="part" params="mesh material xyz:='0 0 0'">
+    <visual name="${mesh}">
+      <origin xyz="${xyz}"/>
+      <geometry><mesh filename="package://arm_description/meshes/visual/${mesh}.stl"/></geometry>
+      <material name="${material}"/>
+    </visual>
+  </xacro:macro>
+  <xacro:macro name="hull" params="mesh name">
+    <collision name="${name}">
+      <geometry><mesh filename="package://arm_description/meshes/collision/col_${mesh}.stl"/></geometry>
+    </collision>
+  </xacro:macro>
+
+  <material name="k2a3385"><color rgba="0.165 0.200 0.522 1"/></material>
+  <material name="k303b96"><color rgba="0.188 0.231 0.588 1"/></material>
+  <material name="k404040"><color rgba="0.251 0.251 0.251 1"/></material>
+  <material name="k449648"><color rgba="0.267 0.588 0.282 1"/></material>
+  <material name="k595959"><color rgba="0.349 0.349 0.349 1"/></material>
+  <material name="k9467bd"><color rgba="0.580 0.404 0.741 1"/></material>
+  <material name="ka0a0a0"><color rgba="0.627 0.627 0.627 1"/></material>
+  <material name="kb4b4b4"><color rgba="0.706 0.706 0.706 1"/></material>
+  <material name="kc43527"><color rgba="0.769 0.208 0.153 1"/></material>
+  <material name="kd8d8d4"><color rgba="0.847 0.847 0.831 1"/></material>
+  <material name="ke8ad23"><color rgba="0.910 0.678 0.137 1"/></material>
+  <material name="ke8e8e6"><color rgba="0.910 0.910 0.902 1"/></material>
+  <material name="kf6f6f3"><color rgba="0.965 0.965 0.953 1"/></material>
+
+  <link name="world"/>
+  <joint name="world_to_base" type="fixed">
+    <parent link="world"/><child link="base_link"/>
+  </joint>
+
+  <link name="base_link">
+    <inertial>
+      <origin xyz="-0.05254975 0.00078398153 0.03244038" rpy="0 0 0"/>
+      <mass value="1.53521"/>
+      <inertia ixx="0.00478986" ixy="0.00010597" ixz="-0.00101001" iyy="0.0135892" iyz="2.11367e-05" izz="0.0156334"/>
+    </inertial>
+    <xacro:part mesh="podstawa_0" material="k449648"/>
+    <xacro:part mesh="podstawa_1" material="k595959"/>
+    <xacro:part mesh="podstawa_2" material="ka0a0a0"/>
+    <xacro:part mesh="podstawa_3" material="ke8ad23"/>
+    <xacro:part mesh="podstawa_4" material="kf6f6f3"/>
+    <xacro:part mesh="kulki_podstawy" material="kf6f6f3" xyz="0 0 0.1135"/>
+    <xacro:part mesh="planeta_1b" material="kf6f6f3" xyz="-0.01 0.01732 0.0855"/>
+    <xacro:part mesh="planeta_1a" material="kf6f6f3" xyz="0.02 0 0.0855"/>
+    <xacro:part mesh="slonce_1" material="kf6f6f3" xyz="0 0 0.1135"/>
+    <xacro:part mesh="planeta_1c" material="kf6f6f3" xyz="-0.01 -0.01732 0.0855"/>
+    <xacro:part mesh="jarzmo_1" material="kf6f6f3" xyz="0 0 0.1135"/>
+    <xacro:hull mesh="podstawa_korpus" name="podstawa_korpus"/>
+    <xacro:hull mesh="podstawa_zasilacz" name="podstawa_zasilacz"/>
+    <xacro:hull mesh="podstawa_plyta" name="podstawa_plyta"/>
+  </link>
+
+  <link name="link1">
+    <inertial>
+      <origin xyz="0.0071618266 -0.00013349032 0.027979855" rpy="0 0 0"/>
+      <mass value="0.429354"/>
+      <inertia ixx="0.00079598" ixy="-2.11958e-06" ixz="-9.37158e-05" iyy="0.00140949" iyz="-5.39746e-07" izz="0.0013149"/>
+    </inertial>
+    <xacro:part mesh="obrotnica_0" material="k404040"/>
+    <xacro:part mesh="obrotnica_1" material="k449648"/>
+    <xacro:part mesh="obrotnica_2" material="kf6f6f3"/>
+    <xacro:part mesh="jarzmo_barku_2" material="kf6f6f3" xyz="0 0 0.059273"/>
+    <xacro:part mesh="planeta_2a" material="kf6f6f3" xyz="0.02 0 -0.028"/>
+    <xacro:part mesh="kulki_barku" material="ka0a0a0" xyz="0 0 0.059273"/>
+    <xacro:part mesh="planeta_2c" material="kf6f6f3" xyz="-0.01 -0.01732 -0.028"/>
+    <xacro:part mesh="planeta_2b" material="kf6f6f3" xyz="-0.01 0.01732 -0.028"/>
+    <xacro:part mesh="slonce_barku" material="kf6f6f3" xyz="0 0 0.059273"/>
+    <xacro:part mesh="jarzmo_barku_1" material="kf6f6f3" xyz="0 0 0.059273"/>
+    <xacro:hull mesh="obrotnica_plyta" name="obrotnica_plyta"/>
+    <xacro:hull mesh="obrotnica_wsp1" name="obrotnica_wsp1"/>
+    <xacro:hull mesh="obrotnica_wsp2" name="obrotnica_wsp2"/>
+  </link>
+
+  <link name="link2">
+    <inertial>
+      <origin xyz="-0.0014664148 -9.2953025e-05 0.11118059" rpy="0 0 0"/>
+      <mass value="1.17321"/>
+      <inertia ixx="0.00922955" ixy="-7.1005e-06" ixz="-9.81235e-05" iyy="0.00981346" iyz="-1.40041e-06" izz="0.00150224"/>
+    </inertial>
+    <xacro:part mesh="ramie_0" material="k2a3385"/>
+    <xacro:part mesh="ramie_1" material="k404040"/>
+    <xacro:part mesh="ramie_2" material="ka0a0a0"/>
+    <xacro:part mesh="ramie_3" material="kc43527"/>
+    <xacro:part mesh="ramie_4" material="kd8d8d4"/>
+    <xacro:part mesh="ramie_5" material="ke8e8e6"/>
+    <xacro:part mesh="ramie_6" material="kf6f6f3"/>
+    <xacro:part mesh="rolka_przod" material="kf6f6f3" xyz="0 -0.0185 0.211727"/>
+    <xacro:part mesh="kolo_silnika_obrotu" material="k303b96" xyz="0.05 0 0.083277"/>
+    <xacro:part mesh="kulki_lokcia" material="ka0a0a0" xyz="0 0 0.252527"/>
+    <xacro:part mesh="kolo_lokcia" material="kf6f6f3" xyz="0 0 0.077427"/>
+    <xacro:part mesh="rolka_tyl" material="kf6f6f3" xyz="0 0.0185 0.211727"/>
+    <xacro:hull mesh="ramie" name="ramie"/>
+  </link>
+
+  <link name="link3">
+    <inertial>
+      <origin xyz="0.0098268005 3.3214268e-05 0.082184516" rpy="0 0 0"/>
+      <mass value="0.334791"/>
+      <inertia ixx="0.00279814" ixy="1.06171e-07" ixz="-4.46338e-06" iyy="0.00289807" iyz="-4.49396e-07" izz="0.000215338"/>
+    </inertial>
+    <xacro:part mesh="przedramie_0" material="kb4b4b4"/>
+    <xacro:part mesh="przedramie_1" material="kc43527"/>
+    <xacro:part mesh="przedramie_2" material="ke8ad23"/>
+    <xacro:part mesh="przedramie_3" material="kf6f6f3"/>
+    <xacro:part mesh="kolo_posrednie" material="ka0a0a0"/>
+    <xacro:part mesh="kolo_glowicy_0" material="k303b96" xyz="0.033 0 0.2124"/>
+    <xacro:part mesh="kolo_glowicy_1" material="ka0a0a0" xyz="0.033 0 0.2124"/>
+    <xacro:part mesh="kolo_glowicy_2" material="kf6f6f3" xyz="0.033 0 0.2124"/>
+    <xacro:hull mesh="przedramie" name="przedramie"/>
+  </link>
+
+  <link name="link5">
+    <xacro:if value="$(arg gazebo)">
+      <inertial>
+        <origin xyz="-0.0052297775 0.023847424 0.026634374" rpy="0 0 0"/>
+        <mass value="0.312041"/>
+        <inertia ixx="0.000214671" ixy="1.40551e-05" ixz="2.9282e-06" iyy="0.000219991" iyz="-1.14195e-05" izz="0.000201627"/>
+      </inertial>
+      <xacro:part mesh="zebnik_chwytaka" material="kf6f6f3" xyz="-0.00723 0.002 0.02907"/>
+    </xacro:if>
+    <xacro:unless value="$(arg gazebo)">
+      <inertial>
+        <origin xyz="-0.0052127757 0.024013349 0.026614305" rpy="0 0 0"/>
+        <mass value="0.30949"/>
+        <inertia ixx="0.00021351" ixy="1.41631e-05" ixz="2.91528e-06" iyy="0.000219881" iyz="-1.15455e-05" izz="0.000200472"/>
+      </inertial>
+    </xacro:unless>
+    <xacro:part mesh="chwytak_0" material="k303b96"/>
+    <xacro:part mesh="chwytak_1" material="k9467bd"/>
+    <xacro:part mesh="chwytak_2" material="ka0a0a0"/>
+    <xacro:part mesh="chwytak_3" material="kf6f6f3"/>
+    <xacro:hull mesh="chwytak" name="chwytak"/>
+  </link>
+
+  <link name="palec_lewy">
+    <inertial>
+      <origin xyz="0.0010035204 0.0036275165 0.0085854617" rpy="0 0 0"/>
+      <mass value="0.0129599"/>
+      <inertia ixx="4.93132e-06" ixy="-1.13471e-08" ixz="9.63282e-07" iyy="5.81702e-06" iyz="-9.70782e-08" izz="1.28772e-06"/>
+    </inertial>
+    <xacro:part mesh="palec_lewy" material="kf6f6f3"/>
+  </link>
+
+  <link name="palec_prawy">
+    <inertial>
+      <origin xyz="-0.001010951 0.003625796 0.0086468903" rpy="0 0 0"/>
+      <mass value="0.0129344"/>
+      <inertia ixx="4.90728e-06" ixy="1.14311e-08" ixz="-9.66787e-07" iyy="5.79233e-06" iyz="-9.77728e-08" izz="1.2866e-06"/>
+    </inertial>
+    <xacro:part mesh="palec_prawy" material="kf6f6f3"/>
+  </link>
+
+  <link name="lacznik_lewy">
+    <inertial>
+      <origin xyz="-0.0043318067 -0.0050271514 0.024594504" rpy="0 0 0"/>
+      <mass value="0.00397391"/>
+      <inertia ixx="1.43744e-06" ixy="4.72303e-10" ixz="2.39115e-07" iyy="1.51829e-06" iyz="-2.68156e-09" izz="1.23063e-07"/>
+    </inertial>
+    <xacro:part mesh="lacznik_lewy" material="kf6f6f3"/>
+  </link>
+
+  <link name="lacznik_prawy">
+    <inertial>
+      <origin xyz="0.0043318039 -0.0050271522 0.0245945" rpy="0 0 0"/>
+      <mass value="0.00397391"/>
+      <inertia ixx="1.43744e-06" ixy="-4.72358e-10" ixz="-2.39115e-07" iyy="1.51829e-06" iyz="-2.68164e-09" izz="1.23063e-07"/>
+    </inertial>
+    <xacro:part mesh="lacznik_prawy" material="kf6f6f3"/>
+  </link>
+
+  <link name="gripper_left_jaw">
+    <inertial>
+      <origin xyz="-0.0044626292 -0.00070951951 0.016912367" rpy="0 0 0"/>
+      <mass value="0.0164328"/>
+      <inertia ixx="8.06314e-06" ixy="-8.76263e-08" ixz="-1.72145e-06" iyy="7.91258e-06" iyz="-2.67298e-07" izz="3.34999e-06"/>
+    </inertial>
+    <xacro:part mesh="szczeka_lewa_0" material="kc43527"/>
+    <xacro:part mesh="szczeka_lewa_1" material="kf6f6f3"/>
+    <xacro:hull mesh="szczeka_lewa" name="pad_szczeka_lewa"/>
+  </link>
+
+  <link name="gripper_right_jaw">
+    <inertial>
+      <origin xyz="0.0044626292 -0.00070951928 0.016912367" rpy="0 0 0"/>
+      <mass value="0.0164328"/>
+      <inertia ixx="8.06314e-06" ixy="8.76263e-08" ixz="1.72145e-06" iyy="7.91258e-06" iyz="-2.67298e-07" izz="3.34999e-06"/>
+    </inertial>
+    <xacro:part mesh="szczeka_prawa_0" material="kc43527"/>
+    <xacro:part mesh="szczeka_prawa_1" material="kf6f6f3"/>
+    <xacro:hull mesh="szczeka_prawa" name="pad_szczeka_prawa"/>
+  </link>
+
+  <!-- Board limits may narrow the CAD travel. The simulated velocity override
+       applies only to the four axes of the kinematic chain. -->
+  <xacro:macro name="axis_joint" params="name parent child z axis lo hi travel effort speed">
+    <joint name="${name}" type="revolute">
+      <parent link="${parent}"/><child link="${child}"/>
+      <origin xyz="0 0 ${z}"/><axis xyz="${axis}"/>
+      <xacro:arm_joint_limit lower="${radians(max(lo, -travel))}" upper="${radians(min(hi, travel))}"
+                             velocity="${speed}" effort="${effort}"/>
+      <dynamics damping="0.05" friction="0"/>
+    </joint>
+  </xacro:macro>
+  <xacro:axis_joint name="joint1" parent="base_link" child="link1" z="0.1135" axis="0 0 1"
+                    lo="${joint1_min_deg}" hi="${joint1_max_deg}" travel="170" effort="4.7" speed="1.9"/>
+  <xacro:axis_joint name="joint2" parent="link1" child="link2" z="0.059273" axis="1 0 0"
+                    lo="${joint2_min_deg}" hi="${joint2_max_deg}" travel="90" effort="17" speed="0.45"/>
+  <xacro:axis_joint name="joint3" parent="link2" child="link3" z="0.252527" axis="1 0 0"
+                    lo="${joint3_min_deg}" hi="${joint3_max_deg}" travel="95" effort="2.3" speed="5"/>
+
+  <!-- In the detailed CAD export, the pinion rotates -3 times the left finger.
+       The board homes at closed (+28 degrees at the finger), positive opens. -->
+  <xacro:unless value="$(arg gazebo)">
+    <link name="link4">
+      <inertial>
+        <origin xyz="-6.2944916e-05 0.0017123539 -3.1608931e-07" rpy="0 0 0"/>
+        <mass value="0.00255039"/>
+        <inertia ixx="1.02996e-07" ixy="-1.14543e-09" ixz="1.35351e-13" iyy="8.40324e-08" iyz="-7.96024e-14" izz="1.0203e-07"/>
+      </inertial>
+      <xacro:part mesh="zebnik_chwytaka" material="kf6f6f3"/>
+    </link>
+    <joint name="joint4" type="revolute">
+      <parent link="link5"/><child link="link4"/>
+      <origin xyz="-0.00723 0.002 0.02907" rpy="0 ${radians(-84)} 0"/><axis xyz="0 1 0"/>
+      <limit lower="${radians(max(0, joint4_min_deg))}" upper="${radians(min(144, joint4_max_deg))}"
+             effort="0.25" velocity="9"/>
+    </joint>
+  </xacro:unless>
+  <xacro:axis_joint name="joint5" parent="link3" child="link5" z="0.2438" axis="0 0 1"
+                    lo="${joint5_min_deg}" hi="${joint5_max_deg}" travel="180" effort="1.4" speed="7"/>
+
+  <!-- Both finger coordinates increase towards open. Each jaw stays parallel
+       through the linkage. Gazebo applies effort independently at each pivot. -->
+  <xacro:macro name="finger" params="side sign finger rod jaw">
+    <joint name="gripper_${side}_joint" type="revolute">
+      <parent link="link5"/><child link="${finger}"/>
+      <origin xyz="${sign * 0.0226} 0.002 0.0557"/><axis xyz="0 ${sign} 0"/>
+      <limit lower="${radians(-28)}" upper="${radians(20)}" effort="0.75" velocity="3"/>
+      <dynamics damping="0.05" friction="0"/>
+      <xacro:unless value="$(arg gazebo)">
+        <mimic joint="joint4" multiplier="${1/3}" offset="${radians(-28)}"/>
+      </xacro:unless>
+    </joint>
+    <joint name="${rod}_joint" type="revolute">
+      <parent link="link5"/><child link="${rod}"/>
+      <origin xyz="${sign * 0.0426} 0.002 0.0557"/><axis xyz="0 ${sign} 0"/>
+      <limit lower="-0.489692" upper="0.350066" effort="0.75" velocity="3.15"/>
+      <xacro:if value="$(arg gazebo)">
+        <mimic joint="gripper_${side}_joint"/>
+      </xacro:if>
+      <xacro:unless value="$(arg gazebo)">
+        <mimic joint="joint4" multiplier="${1/3}" offset="${radians(-28)}"/>
+      </xacro:unless>
+    </joint>
+    <joint name="${jaw}_joint" type="revolute">
+      <parent link="${finger}"/><child link="${jaw}"/>
+      <origin xyz="${sign * 0.00868} 0 0.04924"/><axis xyz="0 ${-sign} 0"/>
+      <limit lower="-0.489692" upper="0.350066" effort="0.75" velocity="3.15"/>
+      <xacro:if value="$(arg gazebo)">
+        <mimic joint="gripper_${side}_joint"/>
+      </xacro:if>
+      <xacro:unless value="$(arg gazebo)">
+        <mimic joint="joint4" multiplier="${1/3}" offset="${radians(-28)}"/>
+      </xacro:unless>
+    </joint>
+  </xacro:macro>
+  <xacro:finger side="left" sign="-1" finger="palec_lewy" rod="lacznik_lewy" jaw="gripper_left_jaw"/>
+  <xacro:finger side="right" sign="1" finger="palec_prawy" rod="lacznik_prawy" jaw="gripper_right_jaw"/>
+
+  <link name="tcp"/>
+  <joint name="tcp_joint" type="fixed">
+    <parent link="link5"/><child link="tcp"/><origin xyz="0 0.002 0.1414"/>
+  </joint>
+  <link name="tool0"/>
+  <joint name="tcp_to_tool0" type="fixed"><parent link="tcp"/><child link="tool0"/></joint>
+  <link name="gripper_tcp"/>
+  <joint name="gripper_tcp_joint" type="fixed"><parent link="tcp"/><child link="gripper_tcp"/></joint>
+</robot>
