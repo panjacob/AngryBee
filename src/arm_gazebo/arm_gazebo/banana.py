@@ -128,6 +128,7 @@ class GraspObject:
         self._retry_at = 0.
         self._error = ''
         self._platform_settle = None
+        self.scene_attachment = None
         self._table_top = scene['table']['center'][2] + scene['table']['size'][2] / 2
         self.tf = Buffer()
         self._listener = TransformListener(self.tf, node)
@@ -231,7 +232,22 @@ class GraspObject:
             on_platform = (fresh and not any(touching for touching, _ in loads)
                            and cube_on_platform(self.scene, self.pose))
             placed = self._placement_settled(now, on_platform)
-            placement = {'label': 'Rubik’s cube', 'placement_target_mm': target, 'placed': placed}
+            centre = rotation = None
+            if fresh:
+                p = self.pose.position
+                centre = [1000 * v for v in (p.x, p.y, p.z)]
+                q = self.pose.orientation
+                rotation = [q.x, q.y, q.z, q.w]
+            placement = {
+                'label': 'Rubik’s cube', 'placement_target_mm': target, 'placed': placed,
+                'platform_size_mm': [1000 * v for v in self.scene['platform']['size'][:2]],
+                'cube_center_mm': centre, 'cube_edge_mm': self.settings['edge'] * 1000,
+                'cube_orientation_xyzw': rotation,
+                'platform_top_mm': 1000 * platform_top(self.scene),
+                'table_top_mm': self._table_top * 1000,
+                'scene_attached': self.scene_attachment is not None,
+                'scene_attachment': self.scene_attachment,
+            }
         if state in ('crushing', 'crushed'):
             self._outcome = 'crushed' if state == 'crushed' else self._outcome
         elif holding:

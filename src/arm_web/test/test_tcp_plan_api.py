@@ -1,6 +1,7 @@
 """Real ROS message boundaries with in-process mocks; never connects to hardware."""
 import math
 import threading
+import time
 from concurrent.futures import Future
 from pathlib import Path
 from types import SimpleNamespace
@@ -717,3 +718,305 @@ def test_lapa_tcp_plan_keeps_jaw_motor_at_measured_angle(viewer):
                for point in trajectory.points)
     assert viewer.plan(dict.fromkeys(viewer.joint_limits, 0.))[0]
     assert viewer._plan_client.requests[-1].request.group_name == 'arm_with_gripper'
+
+
+def set_jaw_gaps(viewer, left_mm, right_mm):
+    from arm_gazebo.linkage import hinge_angle
+    viewer.store.update_joints(JointState(
+        name=list(GRIPPER_JOINTS), position=[hinge_angle(mm / 1000.) for mm in (left_mm, right_mm)]))
+
+
+@pytest.fixture
+def rubik(viewer):
+    """Run the actual worker and MoveIt/web command paths with in-process action servers."""
+    import xacro
+    source = Path(__file__).resolve().parents[2] / 'arm_description/urdf/lapa.urdf.xacro'
+    urdf = xacro.process_file(str(source), mappings={
+        'gazebo': 'true', 'gazebo_flat_pads': 'true'}).toxml()
+    viewer.robot_name, viewer.joint_limits = joint_limits_from_urdf(urdf)
+    for name in GRIPPER_JOINTS:
+        viewer.joint_limits.pop(name)
+    viewer._point_kinematics = PointKinematics(urdf, viewer.joint_limits)
+    viewer.simulation = viewer.require_scene_ready = viewer.scene_ready = viewer.jog_available = True
+    viewer.max_jog_speed = 120.
+    viewer._stop_pending = viewer._gripper_pending = False
+    viewer._episode_gate = threading.Lock()
+    viewer._jog_until = 0.
+    viewer._gripper_range = (16., 64.)
+    set_jaw_gaps(viewer, 31., 31.)
+    viewer.cube = {
+        'state': 'whole', 'ready': True, 'pose_valid': True, 'cube_edge_mm': 40.,
+        'table_top_mm': 0., 'cube_center_mm': [520., -100., 20.], 'target_mm': [520., -100., 140.],
+        'placement_target_mm': [520., 100., 122.], 'hold_force_n': 4., 'pad_contact': [False, False],
+        'platform_size_mm': [82.5, 82.5], 'platform_top_mm': 100.,
+        'cube_orientation_xyzw': [0., 0., 0., 1.],
+        'scene_attachment': {'position_mm': [0., 0., 20.], 'orientation_xyzw': [0., 0., 0., 1.]},
+        'placed': False, 'holding': False, 'grip_ready': False, 'scene_attached': False,
+    }
+    viewer._banana_state = lambda: dict(viewer.cube, sim_time_s=time.monotonic())
+    viewer.events, viewer.moves, viewer.stops = [], [], []
+    viewer.recorder = SimpleNamespace(action=lambda kind, data: viewer.events.append((kind, data)))
+    viewer.call = lambda name: (viewer.stops.append(name) is None, 'Stopped')
+
+    def complete(result):
+        response = SimpleNamespace(status=GoalStatus.STATUS_SUCCEEDED, result=result)
+        return future(SimpleNamespace(accepted=True, get_result_async=lambda: future(response)))
+
+    def jaws(goal):
+        if isinstance(goal, GripperCommand.Goal):
+            set_jaw_gaps(viewer, 20., 20.)
+            viewer.cube.update(grip_ready=True, pad_contact=[True, True],
+                               target_force_n=goal.command.max_effort)
+            return complete(GripperCommand.Result(reached_goal=True))
+        set_jaw_gaps(viewer, 31., 31.)
+        if viewer.cube['holding']:
+            viewer.cube.update(placed=True, holding=False, grip_ready=False, target_force_n=None,
+                               scene_attached=False,
+                               pad_contact=[False, False], cube_center_mm=[520., 100., 120.],
+                               target_mm=[520., 100., 240.])
+        return complete(FollowJointTrajectory.Result())
+
+    def execute(goal):
+        trajectory = goal.trajectory.joint_trajectory
+        end = trajectory.points[-1].positions
+        viewer.store.update_joints(JointState(name=trajectory.joint_names, position=end))
+        q = dict(zip(trajectory.joint_names, end))
+        xyz = 1000 * viewer._point_kinematics.point(q, [0.] * 3)
+        viewer.moves.append(xyz)
+        if viewer.cube['grip_ready']:
+            viewer.cube.update(holding=True, scene_attached=True,
+                               cube_center_mm=list(xyz - [0., 0., 14.]), target_mm=None)
+        return complete(SimpleNamespace(error_code=MoveItErrorCodes(val=MoveItErrorCodes.SUCCESS)))
+
+    viewer._execute_client = SimpleNamespace(wait_for_server=lambda **kw: True, send_goal_async=execute)
+    viewer._gripper_client = viewer._force_client = SimpleNamespace(
+        server_is_ready=lambda: True, send_goal_async=jaws)
+    return viewer
+
+
+@pytest.mark.parametrize('y', [-75., -100., -125.])
+def test_rubik_pick_place_uses_live_pose_and_returns_to_start(rubik, y):
+    rubik.cube['target_mm'][1] = rubik.cube['cube_center_mm'][1] = y
+    handler = make_handler(rubik, '')
+    assert handler._dispatch(SimpleNamespace(path='/api/pick_place'), {})[0]
+    rubik._pick_place.join(5.)
+    status = rubik._pick_place_status(rubik.cube)
+    assert status['state'] == 'completed', status
+    assert not status['available'] and not rubik.stops
+    approach, pick, lift, raised, transfer, place, retreat, home = rubik.moves
+    assert approach == pytest.approx([520., y, 140.], abs=.06)
+    assert pick == pytest.approx([520., y, 34.], abs=.06)
+    assert pick[2] < lift[2] < raised[2]
+    assert transfer[2] == pytest.approx(raised[2], abs=.06)
+    assert place == pytest.approx([520., 100., 144.], abs=.06)
+    assert retreat == pytest.approx(transfer)
+    assert home == pytest.approx([0., 2., 810.5])
+    for request in rubik._plan_client.requests[1:-1]:
+        level, = request.request.path_constraints.joint_constraints
+        assert level.joint_name == 'joint5' and level.position == 0.
+    requests = [data for kind, data in rubik.events if kind == 'web_request']
+    assert [r['body'] for r in requests] == [
+        {'opening_mm': 62.}, {'force_n': 4.}, {'opening_mm': 62.}]
+    responses = [data for kind, data in rubik.events if kind == 'web_response' and data['ok']]
+    assert [data['request_id'] for data in responses] == [r['request_id'] for r in requests]
+    assert not rubik.start_pick_place()[0]
+
+
+def test_pick_place_raises_goal_for_moveit_cube_corner(rubik):
+    # A cube that moved down in the jaws during pickup. Its centre clears
+    # the platform at the old goal, but a corner of the attached box does not.
+    offset = [0., -9., 19.]
+    rubik.cube['scene_attachment']['position_mm'] = offset
+    assert rubik.start_pick_place()[0]
+    rubik._pick_place.join(4.)
+    assert rubik._pick_place.status['state'] == 'completed', rubik._pick_place.status
+    request = rubik._plan_client.requests[5].request
+    q = {c.joint_name: c.position for c in request.goal_constraints[0].joint_constraints}
+    kin = rubik._point_kinematics
+    old = kin.solve([.52, .1, .144], [0.] * 3, q, fixed_joints={'joint5': 0.}, max_solutions=1)[0]
+
+    def lowest_corner(joints):
+        from itertools import product
+        p, rotation = kin.pose(joints, np.zeros(3), np.eye(3))
+        return min((p * 1000 + rotation @ (np.array(offset) + corner))[2]
+                   for corner in product([-20., 20.], repeat=3))
+
+    assert lowest_corner(old) < 100.
+    assert lowest_corner(q) >= 104.
+    assert 144. < rubik.moves[5][2] < rubik.moves[4][2]
+
+
+def test_pick_place_accounts_for_live_tilt_after_attachment(rubik):
+    from arm_web.pick_place import placement_goal, waypoints
+
+    kin = rubik._point_kinematics
+    goals = waypoints(kin, dict.fromkeys(kin.names, 0.), rubik.cube, lambda: False)
+    held = dict(rubik.cube, cube_center_mm=[520., 100., 174.],
+                cube_orientation_xyzw=quaternion_from_rpy_degrees([45., 0., 0.]))
+    place = placement_goal(kin, goals['transfer'], goals['place'], held, lambda: False)
+    x, y, z = kin.point(place, [0.] * 3) * 1000
+    assert [x, y] == pytest.approx([520., 100.], abs=.06)
+    assert 155. < z < 170.
+    held['scene_attachment'] = None
+    with pytest.raises(RuntimeError, match='attachment'):
+        placement_goal(kin, goals['transfer'], goals['place'], held, lambda: False)
+
+
+def test_pick_place_allows_lateral_compliance_with_both_pads_loaded(rubik):
+    def settle():
+        if len(rubik.moves) == 2:
+            set_jaw_gaps(rubik, 17.56, 22.40)
+        if len(rubik.moves) == 3:
+            set_jaw_gaps(rubik, 20., 20.)
+
+    rubik._plan_client.finish_hook = settle
+    assert rubik.start_pick_place()[0]
+    rubik._pick_place.join(4.)
+    assert rubik._pick_place.status['state'] == 'completed'
+    assert len(rubik.moves) == len(rubik._plan_client.requests) == 8
+
+
+@pytest.mark.parametrize('gaps', [(21.5, 20.), (24., 16.)])
+def test_pick_place_replans_short_lift_from_new_grip_without_regripping(rubik, gaps):
+    from arm_gazebo.linkage import half_gap
+
+    def shift():
+        if len(rubik._plan_client.requests) == 3:
+            set_jaw_gaps(rubik, *gaps)
+
+    rubik._plan_client.finish_hook = shift
+    assert rubik.start_pick_place()[0]
+    rubik._pick_place.join(4.)
+    assert rubik._pick_place.status['state'] == 'completed'
+    assert len(rubik._plan_client.requests) == 9 and len(rubik.moves) == 8
+    retry = rubik._plan_client.requests[3].request.start_state.joint_state
+    q = dict(zip(retry.name, retry.position))
+    assert [1000 * half_gap(q[name]) for name in GRIPPER_JOINTS] == pytest.approx(gaps)
+    assert sum(kind == 'web_request' and data['endpoint'] == '/api/grip_force'
+               for kind, data in rubik.events) == 1
+
+
+def test_pick_place_rejects_repeated_grip_changes(rubik):
+    def unstable():
+        if len(rubik.moves) == 2:
+            set_jaw_gaps(rubik, 22. if len(rubik._plan_client.requests) % 2 else 20., 20.)
+
+    rubik._plan_client.finish_hook = unstable
+    assert rubik.start_pick_place()[0]
+    rubik._pick_place.join(4.)
+    assert 'Grip shifted' in rubik._pick_place.status['message']
+    assert len(rubik._plan_client.requests) == 5
+    assert len(rubik.moves) == 2 and rubik.stops == ['stop']
+
+
+@pytest.mark.parametrize('fault', ['contact', 'joint2', 'force'])
+def test_pick_place_never_retries_lost_contact_or_arm_motion(rubik, fault):
+    def release():
+        if len(rubik.moves) == 2:
+            set_jaw_gaps(rubik, 23., 20.)
+            if fault == 'contact':
+                rubik.cube.update(grip_ready=False, pad_contact=[True, False])
+            elif fault == 'force':
+                rubik.cube.update(grip_ready=False, target_force_n=None)
+            else:
+                rubik.store.update_joints(JointState(name=['joint2'], position=[0.]))
+
+    rubik._plan_client.finish_hook = release
+    assert rubik.start_pick_place()[0]
+    rubik._pick_place.join(4.)
+    assert len(rubik._plan_client.requests) == 3
+    assert len(rubik.moves) == 2 and rubik.stops == ['stop']
+    assert fault in rubik._pick_place.status['message']
+
+
+def test_manual_plan_still_checks_each_jaw(rubik):
+    set_jaw_gaps(rubik, 20., 20.)
+    result = rubik.plan(dict.fromkeys(rubik.joint_limits, 0.))
+    assert result[0]
+    set_jaw_gaps(rubik, 19.8, 20.2)
+    ok, detail = rubik.execute(result[2])
+    assert not ok and 'gripper_left_joint moved' in detail and not rubik.moves
+
+
+def test_pick_place_reserves_motion_and_stop_prevents_late_plan_execution(rubik):
+    planning, resume = threading.Event(), threading.Event()
+
+    def pause():
+        planning.set()
+        resume.wait(3.)
+
+    rubik._plan_client.finish_hook = pause
+    assert rubik.start_pick_place()[0]
+    assert planning.wait(2.)
+    try:
+        assert not rubik.start_pick_place()[0]
+        assert not rubik.jog({'joint1': 1.})[0]
+        assert not rubik.tcp_jog({})[0]
+        assert not rubik.move_gripper(50.)[0]
+        assert not rubik.grip_force(4.)[0]
+        assert not rubik.reset_episode('center')[0]
+        assert rubik.stop()[0]
+    finally:
+        resume.set()
+    rubik._pick_place.join(2.)
+    assert rubik._pick_place.status['state'] == 'stopped'
+    assert not rubik.moves and rubik.stops == ['stop']
+    assert not rubik._pick_place_blocked()
+
+
+def test_pick_place_stops_on_slip_before_platform_travel(rubik):
+    def slip():
+        if len(rubik.moves) == 4:
+            rubik.cube.update(holding=False)
+
+    rubik._plan_client.finish_hook = slip
+    assert rubik.start_pick_place()[0]
+    rubik._pick_place.join(3.)
+    assert rubik._pick_place.status['state'] == 'failed'
+    assert len(rubik.moves) == 4 and rubik.stops == ['stop']
+    assert not rubik._plan_record
+
+
+def test_pick_place_cancels_active_transfer_on_lost_feedback(rubik):
+    execute = rubik._execute_client.send_goal_async
+    cancelled = threading.Event()
+
+    def interrupt(goal):
+        if len(rubik.moves) != 4:
+            return execute(goal)
+        rubik.cube['ready'] = False
+        return future(SimpleNamespace(accepted=True, get_result_async=Future,
+                                      cancel_goal_async=cancelled.set))
+
+    rubik._execute_client.send_goal_async = interrupt
+    assert rubik.start_pick_place()[0]
+    rubik._pick_place.join(3.)
+    assert cancelled.is_set() and rubik.stops == ['stop']
+    assert rubik._pick_place.status['state'] == 'failed'
+    assert not rubik._execution_pending
+
+
+def test_pick_place_requires_simulated_rubik_scene_and_clear_pads(rubik):
+    rubik.simulation = False
+    assert not rubik.start_pick_place()[0]
+    rubik.simulation = True
+    rubik.cube['pad_contact'][1] = True
+    assert not rubik.start_pick_place()[0]
+    rubik.cube = {'ready': False}
+    assert not rubik.start_pick_place()[0]
+    assert not rubik.events
+
+
+def test_pick_place_does_not_lift_without_grip_confirmation(rubik):
+    rubik.grip_force = lambda _: (False, 'Only one pad made contact.')
+    assert rubik.start_pick_place()[0]
+    rubik._pick_place.join(3.)
+    assert len(rubik.moves) == 2 and rubik.stops == ['stop']
+    assert 'Only one pad' in rubik._pick_place.status['message']
+
+
+def test_pick_place_checks_actual_cube_before_opening(rubik):
+    from arm_web.pick_place import ready_to_release
+    for xyz, allowed in [([493., 101., 124.], True), ([520., 135., 124.], False),
+                         ([520., 100., 156.], False), ([520., 100., 20.], False)]:
+        assert ready_to_release({**rubik.cube, 'cube_center_mm': xyz}) is allowed

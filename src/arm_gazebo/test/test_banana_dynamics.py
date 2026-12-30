@@ -80,6 +80,57 @@ def test_cube_must_settle_before_placement_is_confirmed():
     assert not cube._placement_settled(1.8, supported=True)
 
 
+def test_held_cube_reports_live_centre_and_moveit_attachment():
+    from arm_gazebo.banana import CARRY_LINK
+    from arm_gazebo.scene_manager import SceneManager
+
+    cube = object.__new__(GraspObject)
+    cube.name = 'cube'
+    cube.scene = load_scene(CONFIG.with_name('lapa_scene_rubik.yaml'))
+    cube.settings = cube.scene['cube']
+    cube._table_top = 0.
+    cube._published_at = -math.inf
+    cube._spawn_pose = cube._transition = None
+    cube._error = ''
+    cube.contacts = {}
+    cube.clear_grasp_state()
+    cube.scene_attachment = None
+    cube.pose = Pose()
+    cube.pose.orientation.w = 1.
+    cube.pose.position.x, cube.pose.position.y, cube.pose.position.z = .52, -.1, .06
+    cube.gripper = SimpleNamespace(force=4., velocities=(0., 0.), confirm_grip=lambda _: None)
+    statuses = []
+    cube._status = SimpleNamespace(publish=lambda msg: statuses.append(json.loads(msg.data)))
+    cube._now = lambda: cube.pose_time
+    contact = Contacts(contacts=[pad_contact('left', 4.), pad_contact('right', 4.)])
+    for t in (1., 1.15):
+        cube.pose_time = t
+        cube.contacts[0] = (t, contact)
+        cube._tick()
+    assert statuses[-1]['grip_ready'] and statuses[-1]['holding']
+    assert not statuses[-1]['scene_attached']
+    publisher = SimpleNamespace(publish=lambda _: None)
+    manager = SimpleNamespace(_banana=cube, _ready=publisher, _status=publisher, resetting_cube=False)
+    SceneManager._applied(manager, SimpleNamespace(result=lambda: SimpleNamespace(success=True)),
+                          ('cube', CARRY_LINK, (.002, -.01, .02), (0., 0., 0., 1.)))
+    cube.pose_time = 1.3
+    cube.pose.position.z = .175
+    cube.contacts[0] = (1.3, contact)
+    cube._tick()
+    held = statuses[-1]
+    assert held['target_mm'] is None and held['scene_attached']
+    assert held['scene_attachment'] == {'position_mm': [2., -10., 20.],
+                                        'orientation_xyzw': [0., 0., 0., 1.]}
+    assert held['cube_orientation_xyzw'] == [0., 0., 0., 1.]
+    assert held['platform_top_mm'] == pytest.approx(100.)
+    assert held['cube_center_mm'] == pytest.approx([520., -100., 175.])
+    assert held['platform_size_mm'] == pytest.approx([82.5, 82.5])
+    assert held['placement_target_mm'] == pytest.approx([520., 100., 122.])
+    SceneManager._applied(manager, SimpleNamespace(result=lambda: SimpleNamespace(success=True)),
+                          ('cube', 'world', (.52, .1, .12), (0., 0., 0., 1.)))
+    assert cube.scene_attachment is None
+
+
 def test_jaws_seek_gently_and_hold_force_on_contact():
     assert -.65 <= jaw_effort(.02, 0, .02, 12, False, None) < 0
     assert jaw_effort(.02, -.015, .02, 4, False, None) > 0

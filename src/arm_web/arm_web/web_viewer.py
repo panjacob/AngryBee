@@ -23,6 +23,7 @@ GET  /camera_N.jpg   latest JPEG frame from camera N (numbered from 1)
 GET  /camera_N.mjpg  live MJPEG stream from camera N
 POST /api/gripper   {"opening_mm": 40}           set the Gazebo jaw opening
 POST /api/grip_force {"force_n": 4}              close and maintain the requested force
+POST /api/pick_place {}                          run one Lapa Rubik transfer in Gazebo
 POST /api/home      {"joint": "joint1"}          endstop homing of one joint
 POST /api/set_zero  {"joint": "joint1"}          manual homing: current position of the joint
                                                  becomes 0 (NanoBee bridge only)
@@ -89,6 +90,7 @@ from arm_web.joint_planning import (check_plan_start, joint_limits_from_urdf,
                                     validate_joint_goal)
 from arm_web.gamepad_settings import GamepadSettings
 from arm_web.gripper_models import GripperModels
+from arm_web.pick_place import BUSY, PickPlace, check_loaded_jaws, start_error
 from arm_web.recording import EpisodeRecorder, joint_data, trajectory_data
 
 STATUS_TOPICS = {
@@ -293,6 +295,7 @@ class WebViewer(Node):
         urdf = self.declare_parameter('robot_description', '').value
         self.robot_name, self.joint_limits = joint_limits_from_urdf(urdf)
         self._gripper_pending = False
+        self._stop_pending = False
         self._gripper_client = None
         self._force_client = None
         if self.require_scene_ready and all(name in self.joint_limits for name in GRIPPER_JOINTS):
@@ -318,6 +321,7 @@ class WebViewer(Node):
         self._plan_generation = 0
         self._plan_lock = threading.Lock()
         self._plan_state_lock = threading.Lock()
+        self._pick_place = None
         self._plan_record = None
         self._plan_status = {'state': 'none', 'message': 'No plan yet.'}
         self._execution_goal_handle = None
@@ -456,6 +460,8 @@ class WebViewer(Node):
         self.recorder.update_joints(msg)
 
     def destroy_node(self):
+        if self._pick_place and self._pick_place.active:
+            self._pick_place.cancelled.set()
         self.recorder.close()
         return super().destroy_node()
 
@@ -720,6 +726,7 @@ class WebViewer(Node):
             'gripper': self._gripper_state(),
             'gripper_models': self.gripper_models.snapshot(),
             'banana': banana,
+            'pick_place': self._pick_place_status(banana),
             'rubik_start_targets_mm': rubik_start_targets(banana),
             'rubik_reset_available': reset is not None and reset.service_is_ready(),
             'demo_target_mm': (banana['target_mm'] if banana is not None else
@@ -743,6 +750,38 @@ class WebViewer(Node):
             return {'ready': False, 'target_mm': None}
         state = json.loads(entry['value'])
         return {**state, 'ready': state['pose_valid'] and self._gripper_state()['ready']}
+
+    def _pick_place_status(self, cube):
+        if not (self.simulation and self.require_scene_ready and self.robot_name == 'lapa'):
+            return None
+        job = getattr(self, '_pick_place', None)
+        if not job and not (cube and cube.get('placement_target_mm')):
+            return None
+        reason = start_error(cube)
+        return {**(job.status if job else {'state': 'idle', 'message': ''}),
+                'available': not reason and not (job and job.active), 'reason': reason}
+
+    def _pick_place_blocked(self):
+        job = getattr(self, '_pick_place', None)
+        return job and job.active and (job is not threading.current_thread() or job.cancelled.is_set())
+
+    def start_pick_place(self):
+        with self._plan_state_lock:
+            if self._pick_place_blocked():
+                return False, BUSY
+            status = self._pick_place_status(self._banana_state())
+            if not status:
+                return False, 'Pick & Place requires the Lapa Rubik scene in Gazebo.'
+            if not status['available']:
+                return False, status['reason']
+            if (self._gripper_pending or self._execution_pending or self._stop_pending
+                    or self._plan_status['state'] in ('planning', 'executing')
+                    or time.monotonic() < self._jog_until):
+                return False, 'Wait for the current command to finish.'
+            self._invalidate_plan_locked()
+            self._pick_place = PickPlace(self)
+            self._pick_place.start()
+        return True, 'Pick & Place started.'
 
     def _gripper_state(self):
         if not getattr(self, '_gripper_client', None):
@@ -840,6 +879,8 @@ class WebViewer(Node):
     def _change_tcp(self, change):
         # Same lock order as planning/execute: plan state, then TCP registry.
         with self._plan_state_lock:
+            if self._pick_place_blocked():
+                raise ValueError(BUSY)
             if self._execution_pending or self._plan_status['state'] == 'executing':
                 raise ValueError('Wait for execution to finish before changing TCP.')
             change()
@@ -871,6 +912,8 @@ class WebViewer(Node):
             return False, STOPPED_MESSAGE
         if getattr(self, 'require_scene_ready', False):
             with self._plan_state_lock:
+                if self._pick_place_blocked():
+                    return False, BUSY
                 if any(values.values()) and time.monotonic() < getattr(self, '_tcp_jog_until', 0.):
                     return False, 'Release TCP jog before jogging joints.'
                 if any(values.values()) and getattr(self, '_gripper_pending', False):
@@ -894,6 +937,8 @@ class WebViewer(Node):
         if not self.require_scene_ready or not self.jog_available:
             return False, 'Continuous TCP jog is available in Gazebo.'
         with self._plan_state_lock:
+            if self._pick_place_blocked():
+                return False, BUSY
             now = time.monotonic()
             if values.get('stop') is True:
                 if self._tcp_jog_until:
@@ -960,6 +1005,8 @@ class WebViewer(Node):
                 or not lower <= opening_mm <= upper):
             return False, f'Opening must be between {lower:g} and {upper:g} mm.'
         with self._plan_state_lock:
+            if self._pick_place_blocked():
+                return False, BUSY
             if (self._gripper_pending or getattr(self, '_stop_pending', False)
                     or self._execution_pending or self._plan_status['state'] in ('planning', 'executing')
                     or time.monotonic() < self._jog_until):
@@ -1020,6 +1067,8 @@ class WebViewer(Node):
             return False, 'An episode reset or recording start is already in progress.'
         try:
             with self._plan_state_lock:
+                if self._pick_place_blocked():
+                    return False, BUSY
                 if self.recorder.snapshot()['state'] in ('starting', 'recording', 'stopping'):
                     return False, 'Stop recording before resetting the episode.'
                 if (self._gripper_pending or self._execution_pending
@@ -1030,7 +1079,10 @@ class WebViewer(Node):
                 self._invalidate_plan_locked()
                 self._gripper_pending = True
             try:
-                return self.call(f'reset_cube_{position}', timeout=10.0)
+                result = self.call(f'reset_cube_{position}', timeout=10.0)
+                if result[0]:
+                    self._pick_place = None
+                return result
             finally:
                 with self._plan_state_lock:
                     self._gripper_pending = False
@@ -1042,6 +1094,8 @@ class WebViewer(Node):
                 or not 0 < force_n <= 15):
             return False, 'Enter a force greater than 0 and at most 15 N.'
         with self._plan_state_lock:
+            if self._pick_place_blocked():
+                return False, BUSY
             banana = self._banana_state()
             if not banana or not banana['ready']:
                 return False, 'Wait for the object pose and jaw feedback.'
@@ -1114,6 +1168,8 @@ class WebViewer(Node):
             return False, 'Planning is already in progress.'
         try:
             with self._plan_state_lock:
+                if self._pick_place_blocked():
+                    return False, BUSY
                 if getattr(self, '_stop_pending', False):
                     return False, 'Wait for STOP to finish.'
                 if time.monotonic() < getattr(self, '_jog_until', 0.0):
@@ -1241,6 +1297,11 @@ class WebViewer(Node):
         goal.request.start_state.joint_state.name = start_names
         goal.request.start_state.joint_state.position = [
             state['joints'][name]['position_rad'] for name in start_names]
+        job = getattr(self, '_pick_place', None)
+        if job is threading.current_thread() and job.keep_level:
+            goal.request.path_constraints.joint_constraints = [
+                JointConstraint(joint_name='joint5', position=0., weight=1.,
+                                tolerance_above=.02, tolerance_below=.02)]
         if relative:
             goal.request.allowed_planning_time = 1.0
             goal.request.path_constraints.joint_constraints = [
@@ -1392,6 +1453,8 @@ class WebViewer(Node):
             return False, STOPPED_MESSAGE
         plan_id = body.get('plan_id')
         with self._plan_state_lock:
+            if self._pick_place_blocked():
+                return False, BUSY
             if getattr(self, '_stop_pending', False):
                 return False, 'Wait for STOP to finish.'
             record = self._plan_record
@@ -1412,17 +1475,22 @@ class WebViewer(Node):
                 self._plan_status = {'state': 'expired', 'message': 'Plan expired; plan again.'}
                 return False, 'Plan expired; plan again.'
             state = self.store.snapshot()
-            max_age = 0.5 if record.get('relative') else 2.0
+            job = getattr(self, '_pick_place', None)
+            automatic = job is threading.current_thread()
+            max_age = 0.5 if automatic or record.get('relative') else 2.0
             if state['joints_age'] is None or state['joints_age'] > max_age:
                 return False, 'No fresh joint state; plan again.'
             try:
                 positions = {name: entry['position_rad'] for name, entry in state['joints'].items()}
                 check_plan_start(positions, record['start'],
                                  tolerance_rad=0.001 if record.get('relative') else 0.02)
-                check_plan_start(positions, record.get('gripper_start', {}), tolerance_rad=0.001)
+                if not (automatic and job.grasp_phase):
+                    check_plan_start(positions, record.get('gripper_start', {}),
+                                     tolerance_rad=.01 if automatic else .001)
             except ValueError as exc:
                 return False, str(exc)
             banana_start = record.get('banana_start')
+            banana = None
             if banana_start is not None:
                 banana = self._banana_state()
                 target = banana['target_mm'] if banana else None
@@ -1430,6 +1498,11 @@ class WebViewer(Node):
                         or (target is None) != (banana_start[1] is None)
                         or (target is not None and math.dist(target, banana_start[1]) > 5.0)):
                     return False, 'The object moved or changed shape. Preview again.'
+            if automatic and job.grasp_phase:
+                try:
+                    check_loaded_jaws(positions, record['gripper_start'], banana)
+                except ValueError as exc:
+                    return False, str(exc)
             self._plan_record = None  # single use
             self._execution_pending = True
             self._plan_status = {'state': 'executing', 'message': 'Executing plan…'}
@@ -1472,14 +1545,22 @@ class WebViewer(Node):
                 stopped = self._plan_status['state'] != 'executing'
             if stopped:
                 accepted.cancel_goal_async()
-            response = self._wait_future(
-                accepted.get_result_async(), max(10.0, record['duration'] * 1.5 + 5.0))
+            job = getattr(self, '_pick_place', None)
+            wait = job.wait_motion if job is threading.current_thread() else self._wait_future
+            try:
+                response = wait(accepted.get_result_async(), max(10.0, record['duration'] * 1.5 + 5.0))
+            except Exception:
+                accepted.cancel_goal_async()
+                raise
             if response is None:
                 accepted.cancel_goal_async()
                 self.call('stop')
                 return False, 'Execution timed out; controller stopped.'
         except Exception as exc:
             self.get_logger().error(f'MoveIt execution failed: {exc}')
+            if getattr(self, '_pick_place', None) is threading.current_thread():
+                # The worker stops both the arm and jaws on failure.
+                return False, str(exc)
             self.call('stop')
             return False, 'Execution communication failed; controller stopped.'
         code = response.result.error_code.val
@@ -1494,6 +1575,9 @@ class WebViewer(Node):
 
     def stop(self):
         with self._plan_state_lock:
+            job = getattr(self, '_pick_place', None)
+            if job and job.active:
+                job.cancelled.set()
             self._stop_pending = True
             self._tcp_jog_until = 0.
             self._plan_generation += 1
@@ -1798,6 +1882,8 @@ def make_handler(node, page_path):
                 return True, 'Recording started.', {'recording': status}
             if path == '/api/episode/reset':
                 return node.reset_episode(body.get('position'))
+            if path == '/api/pick_place':
+                return node.start_pick_place()
             if path == '/api/recording/stop':
                 status = node.recorder.stop()
                 ok = status['state'] == 'completed'

@@ -1,4 +1,5 @@
 # Metres, in world. The top of the stand and table are at z=0.
+gripper_flat_pads: true
 stand:
   # The plate is centred under base_link at x=0, y=0.
   size: [0.43, 0.24, 0.05]

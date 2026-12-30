@@ -23,8 +23,9 @@ CONFIG = SRC / 'arm_gazebo/config'
 CHAIN = ['joint1', 'joint2', 'joint3', 'joint5']
 
 
-def expand(gazebo=False):
+def expand(gazebo=False, flat_pads=False):
     args = {'gazebo': str(gazebo).lower(), 'joint1_max_deg': '180',
+            'gazebo_flat_pads': str(flat_pads).lower(),
             'joint2_max_deg': '85', 'joint3_min_deg': '-90', 'joint3_max_deg': '90',
             'joint4_max_deg': '100', 'joint5_max_deg': '185'}
     return xacro.process_file(str(DESCRIPTION / 'urdf/lapa.urdf.xacro'), mappings=args).toxml()
@@ -62,7 +63,7 @@ def test_motor_layout_limits_and_coupling():
 @pytest.mark.parametrize('scene_file', ['lapa_scene.yaml', 'lapa_scene_rubik.yaml'])
 def test_lapa_gazebo_scene(scene_file, tmp_path):
     scene = load_scene(CONFIG / scene_file)
-    description = add_robot_cameras(expand(True), scene['cameras'])
+    description = add_robot_cameras(expand(True, scene.get('gripper_flat_pads', False)), scene['cameras'])
     jog = JointJog(description, exclude=JOINTS)
     assert jog.names == CHAIN
     controllers = yaml.safe_load((CONFIG / 'lapa_controllers.yaml').read_text())
@@ -79,6 +80,13 @@ def test_lapa_gazebo_scene(scene_file, tmp_path):
     for side in ('left', 'right'):
         jaw = sdf.find(f".//link[@name='gripper_{side}_jaw']")
         assert jaw.findtext('collision/surface/friction/ode/mu') == '1.2'
+        if 'cube' in scene:
+            pad = next(c for c in jaw.findall('collision') if 'pad_' in c.get('name'))
+            x = abs(float(pad.findtext('pose').split()[0]))
+            thickness = float(pad.findtext('geometry/box/size').split()[0])
+            assert x + thickness / 2 == pytest.approx(.00698)
+        else:
+            assert jaw.find('collision/geometry/mesh') is not None
     kin = PointKinematics(description, jog.limits)
     assert kin.solve(approach_target(scene), [0.] * 3, dict.fromkeys(CHAIN, 0.), max_solutions=1)
 
@@ -108,3 +116,10 @@ def test_hinged_gripper_keeps_pad_feedback_in_linear_units():
     gripper._publish_efforts((-4., -4.))
     assert gripper.efforts == (-4., -4.)
     assert list(messages[-1].data) == pytest.approx([-4 * lever(q) for q in angles])
+    gripper.object_name = 'cube'
+    gripper.force = 4.
+    gripper.contact = [(True, 4.)] * 2
+    gripper._publish_efforts((-4., -4.))
+    assert list(messages[-1].data) == pytest.approx([-4 * (lever(q) + .032) for q in angles])
+    gripper._publish_efforts((-15., -15.))
+    assert list(messages[-1].data) == pytest.approx([-.75, -.75])

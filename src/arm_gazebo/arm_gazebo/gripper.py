@@ -33,6 +33,10 @@ FORCE_CONTACT_GRACE = .08
 FORCE_ACQUIRE_TIMEOUT = 7.0
 CUBE_CENTER_GAIN = 400.0  # N/m of lateral drift between the jaws
 CUBE_CENTER_MAX_FRACTION = .25
+# DART's mimic joint keeps the pad parallel but does not transfer its reaction
+# torque to the driven hinge. The loaded face is ~32 mm past the jaw pin.
+CUBE_CONTACT_OFFSET = .032
+HINGE_TORQUE_LIMIT = .75
 
 
 def position_target(position):
@@ -255,10 +259,17 @@ class Gripper:
         self.confirm_grip(None)
         self._publish_efforts((0., 0.))
 
+    def _cube_loaded(self):
+        return (self.hinged and getattr(self, 'object_name', None) == 'cube'
+                and self.force is not None and all(touching for touching, _ in self.contact))
+
     def _publish_efforts(self, efforts):
         self.efforts = tuple(efforts)
-        commands = ([force * r for force, r in zip(self.efforts, self._levers)]
-                    if self.hinged else list(self.efforts))
+        commands = list(self.efforts)
+        if self.hinged:
+            offset = CUBE_CONTACT_OFFSET if self._cube_loaded() else 0.
+            commands = [max(-HINGE_TORQUE_LIMIT, min(HINGE_TORQUE_LIMIT, force * (r + offset)))
+                        for force, r in zip(self.efforts, self._levers)]
         self._publisher.publish(Float64MultiArray(data=commands))
 
     def _hold_on_contact(self, now, bilateral):
@@ -334,9 +345,12 @@ class Gripper:
                 self._hold_center = None
                 forces = tuple(min(self.force, SEEK_FORCE) if touching else self.force
                                for touching in contacts)
+        # A lateral shift moves one pad in and the other out without closing
+        # the gap. Regulate closing speed separately from the centring loop.
+        velocities = (sum(self.velocities) / 2,) * 2 if self._cube_loaded() else self.velocities
         efforts = [jaw_effort(p, v, t, force, gripping or touching, measured, minimum, previous)
                    for p, v, t, (touching, measured), minimum, force, previous in zip(
-                       self.positions, self.velocities, self.targets, self.contact, minimums,
+                       self.positions, velocities, self.targets, self.contact, minimums,
                        forces, self.efforts)]
         if self.force is None:
             filtered = [previous + POSITION_EFFORT_BLEND * (effort - previous)
