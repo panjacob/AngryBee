@@ -241,7 +241,8 @@ class PointKinematics:
         return self.point_and_jacobian(positions, offset)[0]
 
     def solve(self, target, offset, current, *, target_rotation=None, tool_to_tcp_rotation=None,
-              local=False, rotation_tolerance=None, timeout=2.5, max_solutions=24, cancelled=None):
+              local=False, rotation_tolerance=None, timeout=2.5, max_solutions=24, cancelled=None,
+              fixed_joints=None):
         target, offset = np.asarray(target, dtype=float), np.asarray(offset, dtype=float)
         if not np.all(np.isfinite([target, offset])):
             raise ValueError('TCP target and offset must be finite.')
@@ -256,6 +257,13 @@ class PointKinematics:
         if not np.all(np.isfinite(current_q)):
             raise ValueError('Current joint positions must be finite.')
         lower, upper = self.lower, self.upper
+        if fixed_joints:
+            lower, upper = lower.copy(), upper.copy()
+            for name, value in fixed_joints.items():
+                i = self.names.index(name)
+                if not lower[i] <= value <= upper[i]:
+                    return []
+                lower[i] = upper[i] = value
         if local:
             # Keep a step near the current joint configuration, including near singularities.
             lower = np.maximum(lower, current_q - TCP_STEP_JOINT_RANGE_RAD)
@@ -281,6 +289,8 @@ class PointKinematics:
                     if all(np.linalg.norm(q-old) > 0.08 for old in solutions):
                         solutions.append(q.copy())
                     break
+                if fixed_joints:
+                    jacobian[:, lower == upper] = 0.
                 step = np.linalg.solve(jacobian.T @ jacobian + damping, jacobian.T @ error)
                 step *= min(1., 0.35/max(np.linalg.norm(step), 1e-12))
                 improved = False

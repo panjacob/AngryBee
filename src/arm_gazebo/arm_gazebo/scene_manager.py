@@ -23,7 +23,7 @@ from shape_msgs.msg import SolidPrimitive
 from std_msgs.msg import Bool, String
 from std_srvs.srv import Trigger
 
-from arm_gazebo.banana import GraspObject, PAD_LINKS, grasp_collision_object
+from arm_gazebo.banana import CARRY_LINK, GraspObject, PAD_LINKS, grasp_collision_object
 from arm_gazebo.gripper import Gripper
 from arm_gazebo.scene import (RUBIK_CUBE_START_Y, approach_target, collision_shapes, load_scene,
                               scene_object, textured_banana)
@@ -195,6 +195,12 @@ class SceneManager(Node):
         self._installed = success
         if success:
             self._banana_synced = key
+            if self._banana is not None:
+                # Publish the exact transform accepted by MoveIt. The physical
+                # cube can settle in the jaws after this transform is latched.
+                self._banana.scene_attachment = (
+                    {'position_mm': [1000 * v for v in key[2]], 'orientation_xyzw': key[3]}
+                    if key and key[1] == CARRY_LINK else None)
         ready = success and (self._banana is None or (key is not None and self._banana.pose_ready))
         ready = ready and not self.resetting_cube
         self._ready.publish(Bool(data=ready))

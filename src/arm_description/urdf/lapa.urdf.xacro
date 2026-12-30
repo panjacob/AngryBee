@@ -144,11 +144,19 @@
     <xacro:hull mesh="chwytak" name="chwytak"/>
   </link>
 
+  <!-- Rubik only. Model reflected motor inertia at the finger pivots to
+       reduce contact chatter in the simulated parallel linkage. The CAD
+       tensors describe the bare fingers without the geared drive. -->
+  <xacro:property name="flat_pads" value="false"/>
+  <xacro:if value="$(arg gazebo)">
+    <xacro:property name="flat_pads" value="$(arg gazebo_flat_pads)"/>
+  </xacro:if>
+  <xacro:property name="rotor" value="${0.0006 if flat_pads else 0.0}"/>
   <link name="palec_lewy">
     <inertial>
       <origin xyz="0.0010035204 0.0036275165 0.0085854617" rpy="0 0 0"/>
       <mass value="0.0129599"/>
-      <inertia ixx="4.93132e-06" ixy="-1.13471e-08" ixz="9.63282e-07" iyy="5.81702e-06" iyz="-9.70782e-08" izz="1.28772e-06"/>
+      <inertia ixx="${4.93132e-06 + rotor/2}" ixy="-1.13471e-08" ixz="9.63282e-07" iyy="${5.81702e-06 + rotor}" iyz="-9.70782e-08" izz="${1.28772e-06 + rotor/2}"/>
     </inertial>
     <xacro:part mesh="palec_lewy" material="kf6f6f3"/>
   </link>
@@ -157,7 +165,7 @@
     <inertial>
       <origin xyz="-0.001010951 0.003625796 0.0086468903" rpy="0 0 0"/>
       <mass value="0.0129344"/>
-      <inertia ixx="4.90728e-06" ixy="1.14311e-08" ixz="-9.66787e-07" iyy="5.79233e-06" iyz="-9.77728e-08" izz="1.2866e-06"/>
+      <inertia ixx="${4.90728e-06 + rotor/2}" ixy="1.14311e-08" ixz="-9.66787e-07" iyy="${5.79233e-06 + rotor}" iyz="-9.77728e-08" izz="${1.2866e-06 + rotor/2}"/>
     </inertial>
     <xacro:part mesh="palec_prawy" material="kf6f6f3"/>
   </link>
@@ -180,6 +188,22 @@
     <xacro:part mesh="lacznik_prawy" material="kf6f6f3"/>
   </link>
 
+  <xacro:macro name="jaw_collision" params="mesh sign">
+    <xacro:unless value="${flat_pads}">
+      <xacro:hull mesh="${mesh}" name="pad_${mesh}"/>
+    </xacro:unless>
+    <xacro:if value="${flat_pads}">
+      <!-- One flat contact face at the CAD gap, without STL seams. -->
+      <collision name="pad_${mesh}">
+        <origin xyz="${sign * 0.00348} 0 0.02646"/>
+        <geometry><box size="0.007 0.028 0.067"/></geometry>
+      </collision>
+      <collision name="back_${mesh}">
+        <origin xyz="${-sign * 0.01352} -0.0005 0.02646"/>
+        <geometry><box size="0.027 0.032 0.067"/></geometry>
+      </collision>
+    </xacro:if>
+  </xacro:macro>
   <link name="gripper_left_jaw">
     <inertial>
       <origin xyz="-0.0044626292 -0.00070951951 0.016912367" rpy="0 0 0"/>
@@ -188,7 +212,7 @@
     </inertial>
     <xacro:part mesh="szczeka_lewa_0" material="kc43527"/>
     <xacro:part mesh="szczeka_lewa_1" material="kf6f6f3"/>
-    <xacro:hull mesh="szczeka_lewa" name="pad_szczeka_lewa"/>
+    <xacro:jaw_collision mesh="szczeka_lewa" sign="1"/>
   </link>
 
   <link name="gripper_right_jaw">
@@ -199,7 +223,7 @@
     </inertial>
     <xacro:part mesh="szczeka_prawa_0" material="kc43527"/>
     <xacro:part mesh="szczeka_prawa_1" material="kf6f6f3"/>
-    <xacro:hull mesh="szczeka_prawa" name="pad_szczeka_prawa"/>
+    <xacro:jaw_collision mesh="szczeka_prawa" sign="-1"/>
   </link>
 
   <!-- Board limits may narrow the CAD travel. The simulated velocity override

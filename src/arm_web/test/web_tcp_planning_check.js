@@ -244,6 +244,24 @@ async function main() {
   const afterRelease = requests.length;
   await interval();
   assert.equal(requests.length, afterRelease);
+  run(`config.gripper = {ready: true, min_mm: 16, max_mm: 64, opening_mm: 62};
+    config.simulation = true; config.banana = {ready: true}; latestJointsReceived = Date.now();
+    renderGripper()`);
+  assert.equal(element('pickPlacePanel').hidden, true);
+  run("config.pick_place = {available: true, state: 'idle'}; renderGripper()");
+  assert.equal(element('pickPlaceButton').disabled, false);
+  await run('startPickPlace()');
+  assert.deepEqual(requests.at(-1), {url: '/api/pick_place', body: {}});
+  for (const id of ['pickPlaceButton', 'gripperOpen', 'gripperForceButton',
+                    'tcpPlanButton', 'planButton', 'jogPlus_joint1']) {
+    assert.equal(element(id).disabled, true, id);
+  }
+  run("config.pick_place.message = 'Checking grip'; renderGripper(); renderRun()");
+  assert.equal(element('pickPlaceStatus').textContent, 'Checking grip');
+  assert.equal(element('runToggle').disabled, false);
+  run("config.pick_place = {state: 'completed', available: false}; renderGripper(); updatePlanButtons()");
+  assert.equal(element('gripperOpen').disabled, false);
+  assert.equal(element('pickPlaceButton').disabled, true);
   console.log('PASS: TCP planning, freshness, mutation races and Gazebo scene controls');
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

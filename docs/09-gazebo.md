@@ -90,6 +90,51 @@ it over the centre and release it. The panel shows **Placed on platform**
 once the released cube rests at platform height with its centre above the
 platform for 0.3 seconds. The edges of the cube may overhang.
 
+### Automatic Pick & Place
+
+With the default Lapa model, choose **Pick & Place** in the **Gripper** card.
+The button starts one cycle immediately. The panel shows each step and
+**STOP** interrupts the cycle, including during planning. STOP also cancels
+the grip force, so a held cube can fall.
+
+The arm uses the live Gazebo cube position, the platform target and the
+gripper centre (`tool0`) regardless of the TCP selected for manual moves.
+MoveIt plans each arm segment. The gripper opens to 62 mm and closes with
+the scene's force limit (4 N per jaw by default). After both pads load,
+the arm makes a 40 mm test lift. Transfer requires the cube to rise with
+the gripper and MoveIt to confirm the attachment. The arm releases the
+cube above the platform, waits for stable placement and returns to its
+initial joint angles with the jaws open.
+
+Above the platform the arm waits for a new Gazebo pose. It projects the
+lowest corner of both the measured cube and the box attached in MoveIt
+at the planned wrist angle. If either would come within 4 mm of the top,
+it raises the release pose and checks the new angle. Platform collision
+checking stays enabled. The jaws open only after the measured cube is
+over the platform and its lowest corner is within 16 mm of the surface.
+
+With both pads loaded, the controller checks changes in jaw opening and
+sideways movement separately. If the opening changes by more than 1 mm or
+the centre shifts by more than 3 mm during planning, the panel requests a
+fresh plan up to twice before stopping. It only retries before the arm
+starts that segment. Manual previews retain their per-joint checks.
+
+For this preset, the Lapa simulation uses flat pad collision boxes and
+an estimated drive inertia at each finger pivot. The force controller
+accounts for the distance from the pin to the loaded face when both pads
+touch the cube. These are simulation settings. The CAD visuals, hardware
+description and banana preset keep their original geometry.
+
+Use **Cameras → Reset episode** to repeat with a different cube start.
+If the cycle fails, check the message in **Gripper**, open the jaws and
+move clear before resetting. Recording is optional. Start it before the
+cycle to capture the arm trajectories and gripper commands for replay.
+
+For automation, send `POST /api/pick_place` with JSON `{}`. Acceptance
+starts a background job. Read `config.pick_place` from `GET /state` for
+the current message and state (`idle`, `running`, `completed`, `stopped`
+or `failed`). Use `POST /api/stop` with JSON `{}` to interrupt it.
+
 ### Set up demonstration starts
 
 Select one of three cube spawn locations when launching Gazebo:

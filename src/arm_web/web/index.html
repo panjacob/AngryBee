@@ -648,6 +648,13 @@
     </div>
   </details>
   <div id="gripperManualPanel" hidden>
+    <div id="pickPlacePanel" hidden>
+      <div class="row actions">
+        <button id="pickPlaceButton" onclick="startPickPlace()" disabled>Pick &amp; Place</button>
+        <span class="hint muted">Cube → platform → start</span>
+      </div>
+      <p class="hint" id="pickPlaceStatus" role="status"></p>
+    </div>
     <p>Jaw opening <b id="gripperActual">–</b> mm</p>
     <div class="row actions">
       <button id="gripperOpen" onclick="moveGripper(config.gripper.max_mm)" disabled>Open</button>
@@ -1097,7 +1104,7 @@ function renderRecording() {
   $('recordingTask').disabled = active || recordingPending;
   $('episodeResetControls').hidden = !config.rubik_reset_available;
   const resetDisabled = !connected || !config.rubik_reset_available || active
-    || recordingPending || episodeResetPending || gripperPending || planPending
+    || recordingPending || episodeResetPending || gripperBusy() || planPending
     || executionPending || stopPending || !!tcpHold || !!jogTimer || config.jog_active;
   $('episodeReset').disabled = $('episodeCubeStart').disabled = resetDisabled;
   $('episodeResetStatus').hidden = !config.rubik_reset_available
@@ -1816,24 +1823,25 @@ function updatePlanButtons() {
   const sceneReady = config.scene_ready !== false;
   const stopped = isStopped();
   const jogActive = config.jog_active || !!jogTimer || !!tcpHold;
-  const executable = !stopped && !jogActive && sceneReady && freshJointState() && config.execution_available && planId && planReady && !planPending && !executionPending && !gripperPending;
+  const executable = !stopped && !jogActive && sceneReady && freshJointState() && config.execution_available && planId && planReady && !planPending && !executionPending && !gripperBusy();
   $('executeButton').disabled = !executable || planKind !== 'joints';
   $('tcpExecuteButton').disabled = !executable || planKind !== 'tcp' || !freshTcpState();
   $('tcpCopyButton').disabled = !freshTcpState() || planPending || executionPending;
-  $('tcpPlanButton').disabled = jogActive || !sceneReady || !freshTcpState() || planPending || executionPending || gripperPending;
+  $('tcpPlanButton').disabled = jogActive || !sceneReady || !freshTcpState() || planPending || executionPending || gripperBusy();
   const tcpJogDisabled = !tcpHold && !tcpStepAvailable();
   if ($('tcpSteps').disabled !== tcpJogDisabled) {
     $('tcpSteps').disabled = tcpJogDisabled;
     for (const button of tcpJogButtons) button.disabled = tcpJogDisabled;
   }
-  $('tcpPresets').disabled = executionPending;
-  $('planButton').disabled = jogActive || !sceneReady || !connected || planPending || executionPending || gripperPending;
+  $('tcpPresets').disabled = executionPending || pickPlaceActive();
+  $('tcpSelect').disabled = pickPlaceActive();
+  $('planButton').disabled = jogActive || !sceneReady || !connected || planPending || executionPending || gripperBusy();
   $('directButton').disabled = stopped || config.direct_motion_available === false || !connected || executionPending || motorsEnabled === false;
   $('directButton').title = stopped ? 'The arm is stopped; press START first'
     : motorsEnabled === false ? 'Motors are disabled; enable them first'
     : 'Send all targets directly to the arm, without a plan or collision checking';
   for (const name of Object.keys(config.joint_limits_deg || {})) {
-    const disabled = stopped || !jogAvailable() || !sceneReady || !freshJointState() || executionPending || stopPending || gripperPending || !!tcpHold;
+    const disabled = stopped || !jogAvailable() || !sceneReady || !freshJointState() || executionPending || stopPending || gripperBusy() || !!tcpHold;
     for (const prefix of ['jogMinus_', 'jogPlus_']) {
       const button = $(prefix + name);
       if (button) button.disabled = disabled;
@@ -1926,7 +1934,7 @@ async function planTcp() {
 
 function tcpStepAvailable() {
   return !isStopped() && motorsEnabled !== false && config.execution_available && config.scene_ready !== false && !config.jog_active
-    && !jogTimer && !stopPending && !planPending && !executionPending && !gripperPending && freshTcpState();
+    && !jogTimer && !stopPending && !planPending && !executionPending && !gripperBusy() && freshTcpState();
 }
 
 function readTcpStep(kind) {
@@ -2093,6 +2101,29 @@ function renderRun() {
 }
 
 let gripperPending = false;
+let pickPlacePending = false;
+
+function pickPlaceActive() { return pickPlacePending || config.pick_place?.state === 'running'; }
+function gripperBusy() { return gripperPending || pickPlaceActive(); }
+
+async function startPickPlace() {
+  if ($('pickPlaceButton').disabled || pickPlaceActive()) return;
+  pickPlacePending = true;
+  invalidatePlan('Manual preview cleared by Pick & Place.');
+  renderGripper();
+  try {
+    const result = await post('/api/pick_place', {});
+    if (result?.ok) {
+      config.pick_place = {state: 'running', message: result.message};
+    } else {
+      planStatus(result?.message || 'Pick & Place request failed.', 'bad');
+    }
+  } finally {
+    pickPlacePending = false;
+    renderGripper();
+    updatePlanButtons();
+  }
+}
 
 function renderGripper() {
   const gripper = config.gripper;
@@ -2107,7 +2138,17 @@ function renderGripper() {
   $('gripperTarget').min = gripper.min_mm;
   $('gripperTarget').max = gripper.max_mm;
   for (const id of ['gripperOpen', 'gripperClose', 'gripperMove', 'gripperTarget'])
-    $(id).disabled = !connected || !gripper.ready || gripperPending || stopPending || executionPending || !!tcpHold;
+    $(id).disabled = !connected || !gripper.ready || gripperBusy() || stopPending || executionPending || !!tcpHold;
+  const cycle = config.pick_place;
+  $('pickPlacePanel').hidden = !cycle;
+  if (cycle) {
+    $('pickPlaceButton').disabled = $('gripperMove').disabled || !cycle.available || planPending
+      || episodeResetPending || !!jogTimer || config.jog_active || !freshJointState();
+    const status = $('pickPlaceStatus');
+    status.textContent = !connected ? 'Connection lost. Cycle status unknown.'
+      : pickPlacePending ? 'Starting…' : cycle.message || cycle.reason || 'Ready for automatic transfer.';
+    status.className = 'hint ' + (cycle.state === 'failed' ? 'bad' : cycle.state === 'completed' ? 'ok' : 'muted');
+  }
   const banana = config.banana;
   $('gripperForcePanel').hidden = !banana;
   if (banana) {
@@ -2178,7 +2219,7 @@ async function moveGripper(opening) {
 }
 
 async function startJog(joint, dir) {
-  if (isStopped() || !jogAvailable() || executionPending || stopPending || config.scene_ready === false || !freshJointState()) return;
+  if (isStopped() || !jogAvailable() || gripperBusy() || executionPending || stopPending || config.scene_ready === false || !freshJointState()) return;
   const barrier = stopJog();
   const generation = jogGeneration;
   await barrier;
