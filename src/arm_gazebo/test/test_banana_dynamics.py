@@ -110,7 +110,8 @@ def test_held_cube_reports_live_centre_and_moveit_attachment():
     assert statuses[-1]['grip_ready'] and statuses[-1]['holding']
     assert not statuses[-1]['scene_attached']
     publisher = SimpleNamespace(publish=lambda _: None)
-    manager = SimpleNamespace(_banana=cube, _ready=publisher, _status=publisher, resetting_cube=False)
+    manager = SimpleNamespace(_banana=cube, _ready=publisher, _status=publisher,
+                              resetting_cube=False, _reset_failed=False)
     SceneManager._applied(manager, SimpleNamespace(result=lambda: SimpleNamespace(success=True)),
                           ('cube', CARRY_LINK, (.002, -.01, .02), (0., 0., 0., 1.)))
     cube.pose_time = 1.3
@@ -129,6 +130,15 @@ def test_held_cube_reports_live_centre_and_moveit_attachment():
     SceneManager._applied(manager, SimpleNamespace(result=lambda: SimpleNamespace(success=True)),
                           ('cube', 'world', (.52, .1, .12), (0., 0., 0., 1.)))
     assert cube.scene_attachment is None
+
+    layout = load_scene(CONFIG.with_name('lapa_scene_rubik.yaml'), cube_start='random', rubik_seed=0)
+    cube.clear_grasp_state()
+    cube.start_cube_episode(layout)
+    assert statuses[-1]['rubik_seed'] == 0
+    assert statuses[-1]['sun'] == layout['sun']
+    assert statuses[-1]['cube_start_mm'] == pytest.approx([v * 1000 for v in layout['cube']['position']])
+    x, y, _ = layout['platform']['center']
+    assert statuses[-1]['placement_target_mm'] == pytest.approx([x * 1000, y * 1000, 122.])
 
 
 def test_jaws_seek_gently_and_hold_force_on_contact():

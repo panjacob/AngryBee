@@ -323,6 +323,14 @@ async function main() {
   assert.equal(element('recordingTask').disabled, false);
   assert.equal(element('episodeResetControls').hidden, false);
   assert.equal(element('episodeReset').disabled, false);
+  assert.equal(element('rubikSceneInfo').hidden, true);
+  const oldObject = state.config.banana;
+  state.config.banana = {rubik_seed: 0, cube_start_mm: [520, -95, 20.5],
+    placement_target_mm: [521, 100, 122], sun: {intensity: 0.8}};
+  await run('poll()');
+  assert.equal(element('rubikSceneInfo').hidden, false);
+  assert.match(element('rubikSceneInfo').textContent, /Seed 0.*520, -95.*521, 100.*80%/);
+  state.config.banana = oldObject;
   element('episodeCubeStart').value = 'left';
   await run('resetEpisode()');
   assert.deepEqual(requests.pop(), {url: '/api/episode/reset', body: {position: 'left'}});

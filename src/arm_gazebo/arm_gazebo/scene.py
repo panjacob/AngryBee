@@ -1,8 +1,11 @@
 """One geometry source for Gazebo and MoveIt; no online model downloads."""
 
+from copy import deepcopy
 from functools import cache
 import math
 from pathlib import Path
+import random
+import secrets
 import subprocess
 import xml.etree.ElementTree as ET
 
@@ -16,6 +19,48 @@ TEXTURED_BANANA_PROFILE = {'half_length': 0.075, 'bend': 0.035, 'radius': 0.018}
 BANANA_MODELS = ('banana', 'banana_crushed')
 CRUSHED_SCALE = (1.0, 0.64, 0.76)
 RUBIK_CUBE_START_Y = {'center': 0., 'left': .025, 'right': -.025}
+DEFAULT_SUN = {'intensity': 1., 'direction': [-.5, .2, -1.]}
+
+
+def rubik_scene(base, start, seed=-1):
+    """Derive each episode from the original YAML, never from the previous draw."""
+    scene = deepcopy(base)
+    cube, platform = scene['cube'], scene['platform']
+    if start != 'random':
+        if seed != -1:
+            raise ValueError('rubik_seed requires rubik_cube_start:=random')
+        cube['position'][1] += RUBIK_CUBE_START_Y[start]
+        return scene
+    if seed == -1:
+        seed = secrets.randbits(31)
+    if type(seed) is not int or not 0 <= seed < 2**31:
+        raise ValueError('rubik_seed must be -1 (automatic) or an integer in [0, 2147483647]')
+    rng = random.Random(seed)
+    table = scene['table']
+
+    def fits(position, original, size):
+        # Lapa has no pitch wrist. Keep the reach close to the tested grasp
+        # and place distances, and the entire footprint on the table.
+        reach_change = math.hypot(*position[:2]) - math.hypot(*original[:2])
+        return abs(reach_change) <= .005 and all(
+            2 * abs(position[i] - table['center'][i]) + size[i] <= table['size'][i]
+            for i in (0, 1))
+
+    for _ in range(1000):
+        for obj, key in (('cube', 'position'), ('platform', 'center')):
+            for axis, radius in enumerate((15, 25)):
+                scene[obj][key][axis] = base[obj][key][axis] + rng.randint(-radius, radius) / 1000
+        a, b = cube['position'], platform['center']
+        if (fits(a, base['cube']['position'], [cube['edge']] * 2)
+                and fits(b, base['platform']['center'], platform['size'])
+                and math.dist(a[:2], b[:2]) > math.hypot(*platform['size'][:2]) / 2 + .085):
+            break
+    else:
+        raise ValueError('No room for a random Rubik layout on this table.')
+    scene['rubik_seed'] = seed
+    scene['sun'] = {'intensity': rng.randint(75, 125) / 100,
+                    'direction': [rng.randint(-70, 70) / 100, rng.randint(-70, 70) / 100, -1.]}
+    return scene
 
 
 def textured_banana(scene):
@@ -51,17 +96,17 @@ def banana_contact_topic(model_name, index):
     return f'/model/{model_name}/contact/section_{index}'
 
 
-def load_scene(path, *, cube_start='center'):
+def load_scene(path, *, cube_start='center', rubik_seed=-1):
     with open(path, encoding='utf-8') as stream:
         scene = yaml.safe_load(stream)
     for option in ('gripper_flat_guides', 'gripper_flat_pads'):
         if not isinstance(scene.get(option, False), bool):
             raise ValueError(f'{option} must be true or false')
     object_id = scene_object(scene)
-    if cube_start not in RUBIK_CUBE_START_Y:
+    if cube_start not in (*RUBIK_CUBE_START_Y, 'random'):
         raise ValueError(f'Unknown Rubik cube start position: {cube_start}')
-    if object_id != 'cube' and cube_start != 'center':
-        raise ValueError('rubik_cube_start is available only in the Rubik scene.')
+    if object_id != 'cube' and (cube_start != 'center' or rubik_seed != -1):
+        raise ValueError('rubik_cube_start and rubik_seed are available only in the Rubik scene.')
     vectors = [('table', 'center'), ('table', 'size'), (object_id, 'position')]
     if object_id == 'cube':
         if 'banana' in scene:
@@ -94,8 +139,6 @@ def load_scene(path, *, cube_start='center'):
         _validate_banana(scene['banana'])
     else:
         cube = scene['cube']
-        if cube_start != 'center':
-            cube['position'][1] = float(cube['position'][1]) + RUBIK_CUBE_START_Y[cube_start]
         cube['dynamic'] = True
         hold = cube.setdefault('hold_force_n', 4.)
         if not isinstance(hold, (float, int)) or isinstance(hold, bool) or not 0 < hold <= 15:
@@ -116,7 +159,7 @@ def load_scene(path, *, cube_start='center'):
         near = camera.get('near', 0.05)
         if not isinstance(near, (float, int)) or not 0 < near < 10:
             raise ValueError(f'camera {number} near must be between 0 and 10 m')
-    return scene
+    return rubik_scene(scene, cube_start, rubik_seed) if object_id == 'cube' else scene
 
 
 def _validate_banana(banana):
@@ -397,7 +440,9 @@ def write_world(scene, destination, *, camera=True):
     light = _element(world, 'light', name='sun', type='directional')
     _element(light, 'pose', '0 0 4 0 0 0')
     _element(light, 'diffuse', '0.9 0.9 0.9 1')
-    _element(light, 'direction', '-0.5 0.2 -1')
+    sun = scene.get('sun', DEFAULT_SUN)
+    _element(light, 'intensity', sun['intensity'])
+    _element(light, 'direction', ' '.join(map(str, sun['direction'])))
     _element(light, 'cast_shadows', 'true')
     links = {}
     colors = {'table': '0.46 0.29 0.14 1', 'floor': '0.55 0.58 0.62 1',
@@ -409,6 +454,11 @@ def write_world(scene, destination, *, camera=True):
         if name not in links:
             model = _element(world, 'model', name=name)
             _element(model, 'static', 'true')
+            if name == 'platform':
+                # SetEntityPose and pose feedback use the model origin.
+                _element(model, 'pose', ' '.join(map(str, [*position, 0, 0, 0])))
+                _add_pose_publisher(model, name)
+                position = [0., 0., 0.]
             links[name] = _element(model, 'link', name='body')
         link = links[name]
         for role in ['collision', 'visual']:

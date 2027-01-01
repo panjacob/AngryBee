@@ -25,7 +25,8 @@ def _start(context):
     share = Path(get_package_share_directory('arm_gazebo'))
     scene_path = LaunchConfiguration('scene_config').perform(context)
     cube_start = LaunchConfiguration('rubik_cube_start', default='center').perform(context)
-    scene = load_scene(scene_path, cube_start=cube_start)
+    seed = int(LaunchConfiguration('rubik_seed', default='-1').perform(context))
+    scene = load_scene(scene_path, cube_start=cube_start, rubik_seed=seed)
     temporary = Path(tempfile.mkdtemp(prefix='arm-gazebo-'))
     camera = IfCondition(LaunchConfiguration('camera')).evaluate(context)
     cameras = scene['cameras'] if camera else []
@@ -87,6 +88,7 @@ def _start(context):
             package='arm_gazebo', executable='scene_manager', name='arm_gazebo',
             remappings=[('robot_description', description_topic)],
             parameters=[{'scene_config': scene_path, 'rubik_cube_start': cube_start,
+                         'rubik_seed': scene.get('rubik_seed', -1),
                          'use_sim_time': True,
                          'hinged_gripper': bool(description and
                              ET.fromstring(description).get('name') == 'lapa')}], output='screen')]
@@ -106,7 +108,8 @@ def _start(context):
             arguments.extend(['/world/tabletop/create@ros_gz_interfaces/srv/SpawnEntity',
                               '/world/tabletop/remove@ros_gz_interfaces/srv/DeleteEntity'])
         else:
-            arguments.append('/world/tabletop/set_pose@ros_gz_interfaces/srv/SetEntityPose')
+            arguments.extend(['/world/tabletop/set_pose@ros_gz_interfaces/srv/SetEntityPose',
+                              '/model/platform/pose@geometry_msgs/msg/Pose[gz.msgs.Pose'])
         for name in models:
             arguments.append(f'/model/{name}/pose@geometry_msgs/msg/Pose[gz.msgs.Pose')
             arguments.extend(
@@ -141,8 +144,10 @@ def generate_launch_description():
         DeclareLaunchArgument('gazebo_gui', default_value='true', choices=['true', 'false']),
         DeclareLaunchArgument('camera', default_value='true'),
         DeclareLaunchArgument('scene_config', default_value=str(share / 'config/scene.yaml')),
+        DeclareLaunchArgument('rubik_seed', default_value='-1',
+                              description='Random Rubik layout seed, -1 draws a new scene'),
         DeclareLaunchArgument('rubik_cube_start', default_value='center',
-                              choices=['center', 'left', 'right']),
+                              choices=['center', 'left', 'right', 'random']),
         DeclareLaunchArgument('robot_description', default_value='',
                               description='URDF to spawn; empty reads the robot_description topic'),
         DeclareLaunchArgument('robot_description_topic', default_value='robot_description',

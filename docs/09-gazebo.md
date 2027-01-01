@@ -148,7 +148,7 @@ or `failed`). Use `POST /api/stop` with JSON `{}` to interrupt it.
 
 ### Set up demonstration starts
 
-Select one of three cube spawn locations when launching Gazebo:
+Choose a fixed cube spawn location when launching Gazebo.
 
 | `rubik_cube_start` | Cube Y in the default world |
 |---|---:|
@@ -165,10 +165,43 @@ In the TCP card select `tool0` and open **Presets**. Use **Above Rubik’s cube*
 current cube target by 30 mm in world Y. Lapa has no pitch wrist, so the
 planner chooses a reachable orientation. Preview and execute the plan,
 then open the jaws and start recording. Between trials, stop the recording
-and release the cube. In **Cameras**, choose **Cube start** and click
+and release the cube. In **Cameras**, choose **Rubik scene** and click
 **Reset episode**. Wait for the reset confirmation, then plan the next arm
 preset from the current arm position. Use each arm preset with each cube
 spawn location for a nine-episode set.
+
+### Randomize and repeat a Rubik scene
+
+In **Cameras → Rubik scene**, select **Random scene** and click **Reset episode**.
+The panel displays the seed, both starting XY positions in millimetres and
+the sun intensity. Choose **Repeat last random** to restore the most recent
+random scene. **Center**, **Left** and **Right** restore the original platform
+and lighting. Stop recording, open the jaws and move clear before a reset.
+The arm stays at its current joint angles.
+
+To start with a new random scene, run the following command.
+
+```bash
+ros2 launch arm_start arm.launch.py simulator:=gazebo scene:=rubik rubik_cube_start:=random
+```
+
+To reproduce a scene after a restart, use the same robot model, scene YAML
+and seed. For example, the following command uses seed 42.
+
+```bash
+ros2 launch arm_start arm.launch.py simulator:=gazebo scene:=rubik rubik_cube_start:=random rubik_seed:=42
+```
+
+The cube and platform move by up to 15 mm in X and 25 mm in Y relative to
+the YAML defaults. Their distance from the robot axis changes by at most
+5 mm to limit changes in gripper pitch. Height and orientation stay fixed.
+Sun intensity ranges from 75% to 125% and the direction varies. The seed
+reproduces these inputs. The motion planner and physics can still vary.
+
+For automation, send `POST /api/episode/reset` with `{"position":"random"}`
+or `{"position":"repeat"}`. Read `config.banana.rubik_seed` in `GET /state`.
+Recordings store `rubik_seed`, `cube_start_mm`, `placement_target_mm` and
+`sun` under `configuration.banana` in `metadata.json`.
 
 ### Replay a recorded Rubik demonstration
 

@@ -159,7 +159,8 @@ def _launch(context):
         scene_path = (LaunchConfiguration('scene_config').perform(context) or
                       os.path.join(gazebo_share, 'config', presets[preset]))
         cube_start = LaunchConfiguration('rubik_cube_start', default='center').perform(context)
-        scene = load_scene(scene_path, cube_start=cube_start)
+        seed = int(LaunchConfiguration('rubik_seed', default='-1').perform(context))
+        scene = load_scene(scene_path, cube_start=cube_start, rubik_seed=seed)
         target = approach_target(scene)
         cameras = scene['cameras'] if cameras_enabled else []
         camera_count = len(cameras)
@@ -188,6 +189,7 @@ def _launch(context):
                 gazebo_share, 'launch', 'simulation.launch.py')),
             launch_arguments={'scene_config': scene_path,
                               'rubik_cube_start': cube_start,
+                              'rubik_seed': str(scene.get('rubik_seed', -1)),
                               'robot_description': description,
                               'controllers_file': mappings['gazebo_controllers'],
                               'robot_description_topic': description_topic,
@@ -491,8 +493,10 @@ def generate_launch_description():
                               description='Gazebo scene YAML overriding the named preset'),
         DeclareLaunchArgument('scene', default_value='banana', choices=['banana', 'rubik'],
                               description='Gazebo tabletop scene preset'),
+        DeclareLaunchArgument('rubik_seed', default_value='-1',
+                              description='Random Rubik layout seed, -1 draws a new scene'),
         DeclareLaunchArgument('rubik_cube_start', default_value='center',
-                              choices=['center', 'left', 'right'],
+                              choices=['center', 'left', 'right', 'random'],
                               description='Rubik cube spawn position relative to its default'),
         DeclareLaunchArgument(
             'rviz', default_value=PythonExpression(["'", LaunchConfiguration('simulator'),

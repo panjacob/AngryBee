@@ -496,7 +496,8 @@ def test_rubik_start_plan_uses_live_offset_and_points_gripper_down(viewer):
     assert not viewer.plan_tcp({**goal(viewer), 'rubik_start': 'left'})[0]
 
 
-def test_reset_episode_rejects_recording_and_invalidates_old_plan(viewer):
+@pytest.mark.parametrize('position', ['left', 'random', 'repeat'])
+def test_reset_episode_rejects_recording_and_invalidates_old_plan(viewer, position):
     viewer.require_scene_ready = True
     viewer._episode_gate = threading.Lock()
     viewer._gripper_pending = False
@@ -511,12 +512,12 @@ def test_reset_episode_rejects_recording_and_invalidates_old_plan(viewer):
         return True, 'Cube reset.'
 
     viewer.call = reset
-    assert not viewer.reset_episode('left')[0]
+    assert not viewer.reset_episode(position)[0]
     assert calls == []
     viewer.recorder.snapshot = lambda: {'state': 'completed'}
     viewer._plan_record = {'id': 'previous'}
-    assert viewer.reset_episode('left')[0]
-    assert calls == ['reset_cube_left']
+    assert viewer.reset_episode(position)[0]
+    assert calls == [f'reset_cube_{position}']
     assert viewer._plan_record is None
     assert not viewer._gripper_pending and not viewer._episode_gate.locked()
 

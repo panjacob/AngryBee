@@ -1,6 +1,7 @@
 """Synchronize the MoveIt world and host Gazebo motion and STOP."""
 
 from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 import math
 import time
@@ -15,7 +16,7 @@ from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.clock import Clock, ClockType
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
-from rclpy.qos import DurabilityPolicy, QoSProfile
+from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
 from rclpy.task import Future
 from ros_gz_interfaces.msg import Entity
 from ros_gz_interfaces.srv import SetEntityPose
@@ -25,8 +26,8 @@ from std_srvs.srv import Trigger
 
 from arm_gazebo.banana import CARRY_LINK, GraspObject, PAD_LINKS, grasp_collision_object
 from arm_gazebo.gripper import Gripper
-from arm_gazebo.scene import (RUBIK_CUBE_START_Y, approach_target, collision_shapes, load_scene,
-                              scene_object, textured_banana)
+from arm_gazebo.scene import (DEFAULT_SUN, RUBIK_CUBE_START_Y, approach_target, collision_shapes,
+                              load_scene, rubik_scene, scene_object, textured_banana)
 from arm_gazebo.motion_bridge import MotionBridge
 
 
@@ -93,7 +94,8 @@ class SceneManager(Node):
         super().__init__('arm_gazebo')
         scene_path = self.declare_parameter('scene_config', '').value
         cube_start = self.declare_parameter('rubik_cube_start', 'center').value
-        scene = load_scene(scene_path, cube_start=cube_start)
+        seed = self.declare_parameter('rubik_seed', -1).value
+        scene = load_scene(scene_path, cube_start=cube_start, rubik_seed=seed)
         self._scene = planning_scene(scene)
         self._support = 'stand' if 'stand' in scene else 'table'
         group = ReentrantCallbackGroup()
@@ -126,14 +128,19 @@ class SceneManager(Node):
         self._banana_synced = None
         self._installed = False
         self.resetting_cube = False
+        self._reset_failed = False
         if self._object_id == 'cube':
-            x, y, z = settings['position']
-            center_y = y - RUBIK_CUBE_START_Y[cube_start]
-            self._cube_starts = {name: (x, center_y + dy, z)
-                                 for name, dy in RUBIK_CUBE_START_Y.items()}
-            self._set_cube_pose = self.create_client(
+            self._sun_worker = ThreadPoolExecutor(max_workers=1)
+            self._base_scene = load_scene(scene_path)
+            self._last_seed = scene.get('rubik_seed')
+            if self._last_seed is not None:
+                self.get_logger().info(f'Rubik scene seed: {self._last_seed}')
+            self._platform_position = None
+            self.create_subscription(Pose, '/model/platform/pose', self._platform_pose,
+                                     qos_profile_sensor_data)
+            self._set_pose = self.create_client(
                 SetEntityPose, '/world/tabletop/set_pose', callback_group=group)
-            for name in self._cube_starts:
+            for name in (*RUBIK_CUBE_START_Y, 'random', 'repeat'):
                 self.create_service(Trigger, f'~/reset_cube_{name}',
                                     self._cube_reset_callback(name), callback_group=group)
         self.create_timer(2.0, self._sync, clock=self._wall_clock)
@@ -181,10 +188,13 @@ class SceneManager(Node):
         if self._banana is not None:
             key = self._banana.collision_update(diff, key)
         if incremental and key == self._banana_synced:
-            self._ready.publish(Bool(data=not self.resetting_cube))
+            self._ready.publish(Bool(data=not self.resetting_cube and not self._reset_failed))
             return
         self._pending = self._apply.call_async(ApplyPlanningScene.Request(scene=diff))
-        self._pending.add_done_callback(lambda future: self._applied(future, key))
+        # A platform reset can replace the world while this request is in flight.
+        source = self._scene
+        self._pending.add_done_callback(
+            lambda future: self._applied(future, key) if source is self._scene else None)
 
     def _applied(self, future, key):
         try:
@@ -202,7 +212,7 @@ class SceneManager(Node):
                     {'position_mm': [1000 * v for v in key[2]], 'orientation_xyzw': key[3]}
                     if key and key[1] == CARRY_LINK else None)
         ready = success and (self._banana is None or (key is not None and self._banana.pose_ready))
-        ready = ready and not self.resetting_cube
+        ready = ready and not self.resetting_cube and not self._reset_failed
         self._ready.publish(Bool(data=ready))
         self._status.publish(String(data='Gazebo tabletop ready' if ready else 'Waiting for scene pose'))
 
@@ -238,6 +248,62 @@ class SceneManager(Node):
         return (math.dist(position, target) < .003 and math.dist(position, key[2]) < .0015
                 and abs(cube.pose.orientation.w) > .999 and abs(key[3][3]) > .999)
 
+    def _platform_pose(self, msg):
+        p = msg.position
+        self._platform_position = (p.x, p.y, p.z)
+
+    async def _move_model(self, name, target):
+        request = SetEntityPose.Request(
+            entity=Entity(name=name, type=Entity.MODEL),
+            pose=Pose(position=Point(x=target[0], y=target[1], z=target[2]),
+                      orientation=Quaternion(w=1.)))
+        pending = self._set_pose.call_async(request)
+        if not await self._wait_until(pending.done, 3.):
+            raise TimeoutError(f'Gazebo did not respond to the {name} reset.')
+        if not pending.result().success:
+            raise RuntimeError(f'Gazebo declined the {name} reset.')
+
+    @staticmethod
+    def _configure_sun(sun):
+        # The ROS bridge has no Light service. Use this launch's GZ_PARTITION.
+        from gz.msgs.boolean_pb2 import Boolean
+        from gz.msgs.light_pb2 import Light
+        from gz.transport import Node as TransportNode
+
+        light = Light(name='sun', type=Light.DIRECTIONAL, intensity=sun['intensity'],
+                      cast_shadows=True, range=10., attenuation_constant=1.,
+                      attenuation_linear=1., visualize_visual=True)
+        light.pose.position.z = 4.
+        light.pose.orientation.w = 1.
+        light.direction.x, light.direction.y, light.direction.z = sun['direction']
+        for color, value in ((light.diffuse, .9), (light.specular, .1)):
+            color.r = color.g = color.b = value
+            color.a = 1.
+        ok, reply = TransportNode().request('/world/tabletop/light_config', light,
+                                            Light, Boolean, 2000)
+        if not ok or not reply.data:
+            raise RuntimeError('Gazebo did not accept the sun settings.')
+
+    async def _update_environment(self, layout):
+        current = self._banana.scene
+        target = layout['platform']['center']
+        move_platform = self._reset_failed or target != current['platform']['center']
+        if move_platform:
+            self._platform_position = None
+            await self._move_model('platform', target)
+            if not await self._wait_until(lambda: self._platform_position is not None
+                                          and math.dist(self._platform_position, target) < .001, 2.):
+                raise TimeoutError('No matching platform pose from Gazebo.')
+        if self._reset_failed or current.get('sun') != layout.get('sun'):
+            # Keep ROS callbacks running while waiting for Gazebo transport.
+            job = self._sun_worker.submit(self._configure_sun, layout.get('sun', DEFAULT_SUN))
+            if not await self._wait_until(job.done, 3.):
+                raise TimeoutError('Timed out updating the sun in Gazebo.')
+            job.result()
+        if move_platform:
+            self._scene = planning_scene(layout)
+            self._installed = False
+
     async def _reset_cube(self, name, response):
         jog = self._motion.jog
         if (self.resetting_cube or self._motion.reserved or (jog and jog.busy(time.monotonic()))
@@ -247,34 +313,41 @@ class SceneManager(Node):
         if any(touching for touching, _ in self._gripper.contact):
             response.message = 'Open the gripper and move it clear of the cube before resetting.'
             return response
-        if not self._set_cube_pose.service_is_ready() or not self._installed:
+        if not self._set_pose.service_is_ready() or not self._installed:
             response.message = 'Wait for Gazebo and MoveIt before resetting the episode.'
+            return response
+        if name == 'repeat' and self._last_seed is None:
+            response.message = 'Generate a random scene before repeating it.'
+            return response
+        try:
+            layout = (rubik_scene(self._base_scene, 'random', self._last_seed)
+                      if name == 'repeat' else rubik_scene(self._base_scene, name))
+        except ValueError as exc:
+            response.message = str(exc)
             return response
         self.resetting_cube = True
         self._ready.publish(Bool(data=False))
-        target = self._cube_starts[name]
-        request = SetEntityPose.Request(
-            entity=Entity(name='cube', type=Entity.MODEL),
-            pose=Pose(position=Point(x=target[0], y=target[1], z=target[2]),
-                      orientation=Quaternion(w=1.)))
+        target = layout['cube']['position']
         request_time = self._banana._now()
         try:
-            pending = self._set_cube_pose.call_async(request)
-            if not await self._wait_until(pending.done, 3.):
-                response.message = 'Gazebo did not respond to the cube reset.'
-            elif not pending.result().success:
-                response.message = 'Gazebo declined the cube reset.'
+            # Remove the cube from its previous support before moving the platform.
+            await self._move_model('cube', target)
+            self._gripper.stop()
+            self._banana.clear_grasp_state()
+            await self._update_environment(layout)
+            if not await self._wait_until(lambda: self._cube_reset_synced(target, request_time), 5.):
+                raise TimeoutError('Waiting for the cube and MoveIt collision scene timed out.')
+            self._banana.start_cube_episode(layout)
+            if 'rubik_seed' in layout:
+                self._last_seed = layout['rubik_seed']
+                response.message = f'Rubik scene ready (seed {self._last_seed}).'
             else:
-                self._gripper.stop()
-                self._banana.clear_grasp_state()
-                response.success = await self._wait_until(
-                    lambda: self._cube_reset_synced(target, request_time), 5.)
-                response.message = (f'Cube reset to {name}. Choose an arm start preset.'
-                                    if response.success else
-                                    'Waiting for the reset cube pose and MoveIt collision scene timed out.')
+                response.message = f'Cube reset to {name}. Choose an arm start preset.'
+            response.success = True
         except Exception as exc:
-            response.message = f'Cube reset failed: {exc}'
+            response.message = f'Episode reset failed: {exc}'
         finally:
+            self._reset_failed = not response.success
             self.resetting_cube = False
             if response.success:
                 self._ready.publish(Bool(data=True))

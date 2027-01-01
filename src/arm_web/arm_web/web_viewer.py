@@ -127,6 +127,7 @@ PLAN_TTL = 120.0
 CAMERA_STALE_S = 2.0
 STREAM_IDLE_S = 30.0
 MAX_BOARD_CONFIG_CHARS = 32768
+RUBIK_RESETS = ('center', 'left', 'right', 'random', 'repeat')
 GRIPPER_JOINTS = ('gripper_left_joint', 'gripper_right_joint')
 
 
@@ -438,7 +439,7 @@ class WebViewer(Node):
             'unlock': self.create_client(Trigger, f'{bridge_ns}/unlock'),
         }
         if self.require_scene_ready:
-            for position in ('center', 'left', 'right'):
+            for position in RUBIK_RESETS:
                 name = f'reset_cube_{position}'
                 self._trigger_clients[name] = self.create_client(Trigger, f'{bridge_ns}/{name}')
         self._motors_client = self.create_client(SetBool, f'{bridge_ns}/motors')
@@ -1063,8 +1064,8 @@ class WebViewer(Node):
                 self._gripper_pending = False
 
     def reset_episode(self, position):
-        if not self.require_scene_ready or position not in ('center', 'left', 'right'):
-            return False, 'Choose a Rubik cube start position in Gazebo.'
+        if not self.require_scene_ready or position not in RUBIK_RESETS:
+            return False, 'Choose a Rubik scene in Gazebo.'
         if not self._episode_gate.acquire(blocking=False):
             return False, 'An episode reset or recording start is already in progress.'
         try:
@@ -1081,7 +1082,7 @@ class WebViewer(Node):
                 self._invalidate_plan_locked()
                 self._gripper_pending = True
             try:
-                result = self.call(f'reset_cube_{position}', timeout=10.0)
+                result = self.call(f'reset_cube_{position}', timeout=20.0)
                 if result[0]:
                     self._pick_place = None
                 return result

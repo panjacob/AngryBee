@@ -731,15 +731,18 @@
   </div>
   <p id="recordingStatus" class="hint" role="status">Waiting for recording status.</p>
   <div id="episodeResetControls" class="row actions" hidden>
-    <label>Cube start
+    <label>Rubik scene
       <select id="episodeCubeStart">
         <option value="center">Center</option>
         <option value="left">Left</option>
         <option value="right">Right</option>
+        <option value="random">Random scene</option>
+        <option value="repeat">Repeat last random</option>
       </select>
     </label>
     <button id="episodeReset" type="button" onclick="resetEpisode()" disabled>Reset episode</button>
   </div>
+  <p id="rubikSceneInfo" class="hint" hidden></p>
   <p id="episodeResetStatus" class="hint" role="status" hidden></p>
   </div>
   <div class="resize-handle panel-grip" role="separator" aria-label="Cameras panel height" aria-orientation="horizontal"
@@ -1103,6 +1106,14 @@ function renderRecording() {
     : recording?.state === 'stopping' ? 'Stopping recording…' : 'REC · Stop recording';
   $('recordingTask').disabled = active || recordingPending;
   $('episodeResetControls').hidden = !config.rubik_reset_available;
+  const scene = config.banana;
+  const info = $('rubikSceneInfo');
+  info.hidden = !config.rubik_reset_available || scene?.rubik_seed == null;
+  if (!info.hidden) {
+    const xy = point => point.slice(0, 2).map(v => +v.toFixed(1)).join(', ');
+    info.textContent = `Seed ${scene.rubik_seed} · Cube start (${xy(scene.cube_start_mm)}) mm`
+      + ` · Platform (${xy(scene.placement_target_mm)}) mm · Sun ${Math.round(100 * scene.sun.intensity)}%`;
+  }
   const resetDisabled = !connected || !config.rubik_reset_available || active
     || recordingPending || episodeResetPending || gripperBusy() || planPending
     || executionPending || stopPending || !!tcpHold || !!jogTimer || config.jog_active;
@@ -1139,7 +1150,7 @@ async function resetEpisode() {
   if ($('episodeReset').disabled) return;
   const status = $('episodeResetStatus');
   episodeResetPending = true;
-  status.textContent = 'Resetting the cube…';
+  status.textContent = 'Resetting the scene…';
   status.className = 'hint muted';
   invalidatePlan('Episode reset; preview again before executing.');
   renderRecording();

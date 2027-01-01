@@ -16,7 +16,7 @@ from std_msgs.msg import String
 from tf2_geometry_msgs import do_transform_pose
 from tf2_ros import Buffer, TransformException, TransformListener
 
-from arm_gazebo.scene import (BANANA_MODELS, CRUSHED_SCALE, banana_contact_topic,
+from arm_gazebo.scene import (BANANA_MODELS, CRUSHED_SCALE, DEFAULT_SUN, banana_contact_topic,
                               banana_model, collision_mesh_data, object_local_shapes,
                               platform_top, scene_object)
 
@@ -169,6 +169,13 @@ class GraspObject:
         self._was_holding = False
         self._gripped_relative_pose = None
 
+    def start_cube_episode(self, scene):
+        # Publish the new recording metadata before acknowledging the reset.
+        self.scene = scene
+        self.settings = scene['cube']
+        self._published_at = -math.inf
+        self._tick()
+
     def _placement_settled(self, now, supported):
         if not supported:
             self._platform_settle = None
@@ -240,6 +247,9 @@ class GraspObject:
                 rotation = [q.x, q.y, q.z, q.w]
             placement = {
                 'label': 'Rubik’s cube', 'placement_target_mm': target, 'placed': placed,
+                'rubik_seed': self.scene.get('rubik_seed'),
+                'sun': self.scene.get('sun', DEFAULT_SUN),
+                'cube_start_mm': [1000 * v for v in self.settings['position']],
                 'platform_size_mm': [1000 * v for v in self.scene['platform']['size'][:2]],
                 'cube_center_mm': centre, 'cube_edge_mm': self.settings['edge'] * 1000,
                 'cube_orientation_xyzw': rotation,

@@ -10,7 +10,7 @@ import pytest
 from geometry_msgs.msg import Point, Pose, Quaternion
 from arm_gazebo.banana import cube_on_platform, grasp_collision_object
 from arm_gazebo.scene import (approach_target, banana_local_shapes, collision_mesh_data,
-                              collision_shapes, load_scene, write_world)
+                              collision_shapes, load_scene, rubik_scene, write_world)
 from arm_gazebo.scene_manager import allow_mount_contact, planning_scene
 
 
@@ -30,8 +30,10 @@ def test_rubik_preset_has_a_dynamic_cube_and_shared_platform_geometry(tmp_path):
     assert cube.findtext('link/sensor/topic') == '/model/cube/contact/section_0'
     assert cube.findtext('link/sensor/contact/topic') == '/model/cube/contact/section_0'
     cube_x, cube_y, _ = map(float, cube.findtext('pose').split()[:3])
-    platform = world.find("model[@name='platform']/link/collision")
-    size = list(map(float, platform.findtext('geometry/box/size').split()))
+    platform = world.find("model[@name='platform']")
+    assert platform.findtext('plugin/topic') == '/model/platform/pose'
+    assert list(map(float, platform.findtext('link/collision/pose').split())) == [0.] * 6
+    size = list(map(float, platform.findtext('link/collision/geometry/box/size').split()))
     x, y, centre_z = map(float, platform.findtext('pose').split()[:3])
     assert size == [.0825, .0825, .100]
     assert x == cube_x and y > 0 > cube_y
@@ -198,3 +200,56 @@ def test_reject_invalid_clearance(tmp_path, value):
     config.write_text(yaml.safe_dump(scene))
     with pytest.raises(ValueError):
         load_scene(config)
+
+
+@pytest.mark.parametrize('preset', ['scene_rubik.yaml', 'lapa_scene_rubik.yaml'])
+def test_seed_reproduces_rubik_world_and_moveit_target(tmp_path, preset, monkeypatch):
+    path = CONFIG.with_name(preset)
+    monkeypatch.setattr('arm_gazebo.scene.secrets.randbits', lambda bits: 0)
+    scene = load_scene(path, cube_start='random')
+    assert scene['rubik_seed'] == 0
+    assert scene == load_scene(path, cube_start='random', rubik_seed=0)
+    other = load_scene(path, cube_start='random', rubik_seed=1)
+    assert scene['cube']['position'] != other['cube']['position']
+    assert scene['platform']['center'] != other['platform']['center']
+    assert scene['sun'] != other['sun']
+    world = ET.parse(write_world(scene, tmp_path / 'random.sdf')).find('world')
+    for model, key in [('cube', 'position'), ('platform', 'center')]:
+        pose = world.findtext(f"model[@name='{model}']/pose")
+        assert list(map(float, pose.split()[:3])) == pytest.approx(scene[model][key])
+    assert float(world.findtext('light/intensity')) == scene['sun']['intensity']
+    assert list(map(float, world.findtext('light/direction').split())) == scene['sun']['direction']
+    planned = next(obj for obj in planning_scene(scene).world.collision_objects
+                   if obj.id == 'platform').primitive_poses[0].position
+    assert [planned.x, planned.y, planned.z] == scene['platform']['center']
+
+
+@pytest.mark.parametrize('preset', ['scene_rubik.yaml', 'lapa_scene_rubik.yaml'])
+def test_rubik_randomization_preserves_reach_and_height(preset):
+    base = load_scene(CONFIG.with_name(preset))
+    for seed in range(200):
+        scene = rubik_scene(base, 'random', seed)
+        for obj, key in [('cube', 'position'), ('platform', 'center')]:
+            x, y, z = scene[obj][key]
+            x0, y0, z0 = base[obj][key]
+            assert z == z0
+            assert abs(x - x0) <= .015001 and abs(y - y0) <= .025001
+            assert abs(math.hypot(x, y) - math.hypot(x0, y0)) <= .005
+        assert .75 <= scene['sun']['intensity'] <= 1.25
+        assert scene['sun']['direction'][2] == -1.
+    assert base == load_scene(CONFIG.with_name(preset))
+
+
+def test_random_scene_rejects_invalid_seed_or_unsupported_scene():
+    path = CONFIG.with_name('scene_rubik.yaml')
+    for seed in (-2, 2**31):
+        with pytest.raises(ValueError, match='rubik_seed'):
+            load_scene(path, cube_start='random', rubik_seed=seed)
+    with pytest.raises(ValueError, match='rubik_seed'):
+        load_scene(path, rubik_seed=42)
+    with pytest.raises(ValueError, match='Rubik scene'):
+        load_scene(CONFIG, cube_start='random')
+    base = load_scene(path)
+    base['table']['size'][0] = .01
+    with pytest.raises(ValueError, match='No room'):
+        rubik_scene(base, 'random', 42)
