@@ -128,7 +128,37 @@ Override storage with `recordings_dir:=/absolute/path`. See the
 [recording format and limitations](docs/06-ros2-software.md#recording-demonstrations-for-vla-training)
 before converting episodes for VLA training.
 
-Run tests: `colcon test --packages-select arm_sim arm_web arm_gazebo arm_nanobee_bridge && colcon test-result --verbose`
+## Pull request checks
+
+[Robot arm CI](.github/workflows/ci.yml) tests pushes to every branch,
+including branches with slashes in their names. Check the commit status
+or open **Actions** to see the result.
+
+For a PR into `master`, open **Checks** to see the tests on the prospective
+merge. New commits replace the previous PR run. The push workflow skips
+its two test jobs when GitHub confirms that the same commit is the head
+of a mergeable PR from this repository into `master`. If the PR conflicts
+or its status is unknown, the branch tests still run. Push checks have a
+`(push)` suffix and cannot satisfy the PR rules. Merge queue updates also
+run both checks.
+
+- **ROS 2 and NanoBee** builds the workspace with ROS 2 Lyrical on Ubuntu
+  26.04, runs the NanoBee motion test with Arduino stubs and runs pytest
+  across `src`, including the Node.js checks. Three vision tests skip when
+  their local videos are missing from `Recordings/`.
+- **Chromium layout** runs the camera layout test separately with Playwright
+  on Ubuntu 24.04.
+
+To require both checks before merging, open a PR with this workflow first.
+After both checks pass, go to **Settings → Rules → Rulesets → New ruleset →
+Import a ruleset** and choose [master.json](.github/rulesets/master.json).
+Review the settings and click **Create**. The file alone does not activate
+protection. The rule requires a PR based on the latest `master` and both
+checks from GitHub Actions. It adds no reviewer requirement or bypass.
+
+To run the tests locally after building and sourcing the workspace, use
+`python3 -m pytest -ra src` with Node.js, Playwright and Chromium installed.
+Run the [NanoBee motion test](NanoBee/README.md) separately.
 
 ## Documentation
 
