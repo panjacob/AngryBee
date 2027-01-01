@@ -3,6 +3,7 @@
   ros2 launch arm_start arm.launch.py                       # joint simulator + web panel + RViz
   ros2 launch arm_start arm.launch.py use_hardware:=true    # real arm through NanoBee
   ros2 launch arm_start arm.launch.py simulator:=gazebo     # Gazebo table + banana
+  ros2 launch arm_start arm.launch.py simulator:=both       # Gazebo + RViz2
   ros2 launch arm_start arm.launch.py camera:=false         # without any camera
   ros2 launch arm_start arm.launch.py camera2:=false        # without the phone camera (Telescope)
   ros2 launch arm_start arm.launch.py camera_width:=640 camera_height:=480  # native Linux host
@@ -110,10 +111,11 @@ def _on_gazebo_panel_exit(event, context):
 
 def _launch(context):
     use_hardware = LaunchConfiguration('use_hardware')
-    gazebo = LaunchConfiguration('simulator').perform(context) == 'gazebo'
+    mode = LaunchConfiguration('simulator').perform(context)
+    gazebo = mode in ('gazebo', 'both')
     cameras_enabled = IfCondition(LaunchConfiguration('camera')).evaluate(context)
     if gazebo and use_hardware.perform(context) == 'true':
-        raise ValueError('simulator:=gazebo cannot be combined with use_hardware:=true')
+        raise ValueError(f'simulator:={mode} cannot be combined with use_hardware:=true')
     use_rviz = LaunchConfiguration('rviz')
     web_port = LaunchConfiguration('web_port')
     tcp_storage_path = LaunchConfiguration('tcp_storage_path')
@@ -478,7 +480,10 @@ def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument('use_hardware', default_value='false', choices=['true', 'false'],
                               description='Connect to the NanoBee board instead of simulation'),
-        DeclareLaunchArgument('simulator', default_value='simple', choices=['simple', 'gazebo']),
+        DeclareLaunchArgument(
+            'simulator', default_value='rviz2', choices=['rviz2', 'gazebo', 'both', 'simple'],
+            description='rviz2 runs the joint simulator (legacy alias simple), gazebo opens '
+                        'Gazebo alone, both adds RViz2 to Gazebo'),
         DeclareLaunchArgument('gazebo_gui', default_value='true', choices=['true', 'false']),
         DeclareLaunchArgument('gazebo_ros_domain_id', default_value='42',
                               description='ROS domain used by the Gazebo session'),
@@ -489,7 +494,10 @@ def generate_launch_description():
         DeclareLaunchArgument('rubik_cube_start', default_value='center',
                               choices=['center', 'left', 'right'],
                               description='Rubik cube spawn position relative to its default'),
-        DeclareLaunchArgument('rviz', default_value='true'),
+        DeclareLaunchArgument(
+            'rviz', default_value=PythonExpression(["'", LaunchConfiguration('simulator'),
+                                                    "' != 'gazebo'"]),
+            description='Override the RViz2 window for the selected simulator'),
         DeclareLaunchArgument('model', default_value='lapa.urdf.xacro',
                               description='Xacro model from arm_description/urdf'),
         DeclareLaunchArgument('web_port', default_value='8080'),
