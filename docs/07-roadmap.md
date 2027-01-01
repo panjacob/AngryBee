@@ -50,4 +50,4 @@ Work in small, testable phases. Do not move on until the exit criteria pass.
 - [ ] Joint encoders (AS5600/AS5048) for closed-loop position check
 - [ ] Stall/missed-step detection (compare encoder vs commanded)
 - [ ] Gravity compensation / counterbalance tuning
-- [ ] CI: GitHub Actions running `colcon build` + tests in `ros:jazzy` container
+- [x] [GitHub Actions](../README.md#pull-request-checks) with ROS 2 Lyrical, NanoBee and Chromium tests
