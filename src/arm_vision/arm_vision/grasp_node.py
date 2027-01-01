@@ -334,8 +334,11 @@ class GraspNode(Node):
     def _set(self, state, message, **extra):
         self._state, self._message = state, message
         self._status = {**self._status, **extra}
-        log = self.get_logger().error if state == 'error' else self.get_logger().info
-        log(f'[{state}] {message}')
+        # rclpy requires a fixed severity at each logging call site.
+        if state == 'error':
+            self.get_logger().error(f'[{state}] {message}')
+        else:
+            self.get_logger().info(f'[{state}] {message}')
 
     def status(self):
         obs = self._obs

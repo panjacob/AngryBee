@@ -15,7 +15,7 @@ from rclpy.node import Node
 from rclpy.parameter import Parameter
 from sensor_msgs.msg import Image, JointState
 
-from arm_vision.grasp_node import GraspNode, image_to_bgr
+from arm_vision.grasp_node import GraspFailed, GraspNode, image_to_bgr
 from arm_vision.object_detector import Detection
 
 W, H = 320, 240
@@ -71,7 +71,7 @@ class FakeArm(Node):
         self.create_subscription(JointState, 'joint_command', self.on_command, 10)
         self.joint_pub = self.create_publisher(JointState, 'joint_states', 10)
         self.image_pub = self.create_publisher(Image, 'camera/image_raw', 10)
-        self.create_timer(0.02, self.publish_joints)
+        self.joint_timer = self.create_timer(0.02, self.publish_joints)
         self.create_timer(0.03, self.publish_image)
 
     def on_command(self, msg):
@@ -100,16 +100,39 @@ def system():
         'lift_speed_deg_s': 200.0, 'gripper_speed_deg_s': 400.0, 'center_tolerance_px': 4.0,
         'width_tolerance_px': 4.0, 'max_step_deg': 5.0, 'max_iterations': 80}.items()]
     grasp = GraspNode(detector=FakeDetector(world), parameter_overrides=params, namespace=NS)
-    executor = MultiThreadedExecutor()
+    executor = MultiThreadedExecutor(num_threads=2)
     executor.add_node(arm)
     executor.add_node(grasp)
     thread = threading.Thread(target=executor.spin, daemon=True)
     thread.start()
-    yield world, grasp
-    grasp.destroy_node()
-    arm.destroy_node()
-    rclpy.shutdown()
-    thread.join(timeout=2)
+    try:
+        wait_for_fake_arm(grasp)
+        yield arm, grasp
+    finally:
+        executor.shutdown()
+        thread.join(timeout=2)
+        grasp.destroy_node()
+        arm.destroy_node()
+        rclpy.shutdown()
+
+
+def wait_for_fake_arm(node, timeout=10.0):
+    # The node starts in 'idle' even before ROS has connected the topics.
+    required = node.servo_joints + [node.gripper_joint]
+
+    def ready():
+        try:
+            node._current(required)
+        except GraspFailed:
+            return False
+        return node._obs is not None and node._cmd_pub.get_subscription_count() > 0
+
+    with node._cond:
+        if not node._cond.wait_for(ready, timeout):
+            age = f'{time.monotonic() - node._joints_time:.2f}s' if node._joints_time else 'never received'
+            pytest.fail(f'FakeArm not ready after {timeout}s: joints={list(node._joints)}, '
+                        f'joint_states age={age}, camera={node._obs is not None}, '
+                        f'joint_command subscribers={node._cmd_pub.get_subscription_count()}')
 
 
 def wait_state(node, states, timeout):
@@ -129,14 +152,12 @@ def test_image_to_bgr_handles_row_padding():
 
 
 def test_full_grasp_sequence(system):
-    world, node = system
-    wait_state(node, ('idle',), 5)
-    time.sleep(0.3)
+    arm, node = system
     ok, message = node.start_grasp()
     assert ok, message
     assert wait_state(node, ('done', 'error', 'aborted'), 60) == 'done', node._message
-    with world.lock:
-        q = dict(world.q)
+    with arm.world.lock:
+        q = dict(arm.world.q)
     # Back at the start pose with the gripper closed on the kiwi (stalled at its width + squeeze).
     for n in ('joint1', 'joint2', 'joint3'):
         assert q[n] == pytest.approx(0.0, abs=0.6)
@@ -145,9 +166,18 @@ def test_full_grasp_sequence(system):
     assert node._grasp_point[0] == pytest.approx(160, abs=3)
 
 
+def test_grasp_rejects_stale_joint_states(system):
+    arm, node = system
+    arm.joint_timer.cancel()
+    with node._cond:
+        assert node._cond.wait_for(lambda: time.monotonic() - node._joints_time > 0.5, timeout=3)
+    assert node.start_grasp()[0]
+    assert wait_state(node, ('done', 'error', 'aborted'), 5) == 'error'
+    assert 'No fresh joint_states' in node._message
+
+
 def test_segmentation_toggle(system):
-    world, node = system
-    wait_state(node, ('idle',), 5)
+    _, node = system
     node._observations(1)
     assert node.status()['enabled'] and node.status()['detector'] == 'ready'
     assert node.set_enabled(False)[0]
@@ -168,10 +198,8 @@ def test_segmentation_toggle(system):
 
 
 def test_abort_holds_the_arm(system):
-    world, node = system
+    _, node = system
     node.settle = 0.3
-    wait_state(node, ('idle',), 5)
-    time.sleep(0.3)
     assert node.start_grasp()[0]
     assert not node.start_grasp()[0]  # busy
     time.sleep(1.0)
