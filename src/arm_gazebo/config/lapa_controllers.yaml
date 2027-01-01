@@ -27,5 +27,5 @@ gazebo_arm_controller:
 
 gazebo_gripper_controller:
   ros__parameters:
-    joints: [gripper_left_joint, gripper_right_joint]
+    joints: [gripper_left_joint]
     interface_name: effort

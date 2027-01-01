@@ -2,13 +2,16 @@
 
 import math
 from pathlib import Path
+from types import SimpleNamespace
 import xml.etree.ElementTree as ET
 
 import pytest
+from rclpy.action import GoalResponse
+from sensor_msgs.msg import JointState
 import xacro
 import yaml
 
-from arm_gazebo.gripper import JOINTS
+from arm_gazebo.gripper import Gripper, JOINTS, SEEK_FORCE
 from arm_gazebo.jog import JointJog
 from arm_gazebo.linkage import half_gap, hinge_angle, lever
 from arm_gazebo.scene import add_robot_cameras, approach_target, load_scene, write_gripper_sdf
@@ -68,14 +71,26 @@ def test_lapa_gazebo_scene(scene_file, tmp_path):
     assert jog.names == CHAIN
     controllers = yaml.safe_load((CONFIG / 'lapa_controllers.yaml').read_text())
     assert controllers['gazebo_arm_controller']['ros__parameters']['joints'] == CHAIN
-    assert controllers['gazebo_gripper_controller']['ros__parameters']['joints'] == list(JOINTS)
+    drive, follower = JOINTS
+    assert controllers['gazebo_gripper_controller']['ros__parameters']['joints'] == [drive]
     control = ET.fromstring(description).find('ros2_control')
     commands = {j.get('name'): j.find('command_interface').get('name')
                 for j in control.findall('joint') if j.find('command_interface') is not None}
-    assert commands == {**dict.fromkeys(CHAIN, 'position'), **dict.fromkeys(JOINTS, 'effort')}
+    assert commands == {**dict.fromkeys(CHAIN, 'position'), drive: 'effort'}
+    feedback = control.find(f"joint[@name='{follower}']")
+    assert {s.get('name') for s in feedback.findall('state_interface')} == {'position', 'velocity'}
     urdf = tmp_path / 'lapa.urdf'
     urdf.write_text(description)
     sdf = ET.parse(write_gripper_sdf(urdf, tmp_path / 'arm.sdf'))
+    followers = {j.get('name') for j in sdf.findall('.//joint') if j.find('axis/mimic') is not None}
+    assert followers == {follower, 'lacznik_lewy_joint', 'lacznik_prawy_joint',
+                         'gripper_left_jaw_joint', 'gripper_right_jaw_joint'}
+    for mimic in sdf.findall('.//axis/mimic'):
+        assert mimic.get('joint') == drive
+        assert float(mimic.findtext('multiplier')) == 1.
+        assert float(mimic.findtext('offset')) == 0.
+    axes = [sdf.findtext(f".//joint[@name='{name}']/axis/xyz") for name in JOINTS]
+    assert axes == ['0 -1 0', '0 1 0']
     assert sdf.find(".//link[@name='link5']/sensor[@name='camera_1']") is not None
     for side in ('left', 'right'):
         jaw = sdf.find(f".//link[@name='gripper_{side}_jaw']")
@@ -100,10 +115,6 @@ def test_jaw_position_and_force_conversion(opening_mm):
 
 
 def test_hinged_gripper_keeps_pad_feedback_in_linear_units():
-    from types import SimpleNamespace
-    from sensor_msgs.msg import JointState
-    from arm_gazebo.gripper import Gripper
-
     gripper = object.__new__(Gripper)
     gripper.hinged = True
     gripper._now = lambda: 1.
@@ -113,13 +124,47 @@ def test_hinged_gripper_keeps_pad_feedback_in_linear_units():
     gripper._state(JointState(name=list(JOINTS), position=angles, velocity=[.1, -.2]))
     assert gripper.positions == pytest.approx((.020, .025))
     assert gripper.velocities == pytest.approx((.1 * lever(angles[0]), -.2 * lever(angles[1])))
-    gripper._publish_efforts((-4., -4.))
+    gripper._publish_efforts((-4.,))
     assert gripper.efforts == (-4., -4.)
-    assert list(messages[-1].data) == pytest.approx([-4 * lever(q) for q in angles])
+    assert list(messages[-1].data) == pytest.approx([-4 * lever(angles[0])])
     gripper.object_name = 'cube'
     gripper.force = 4.
     gripper.contact = [(True, 4.)] * 2
-    gripper._publish_efforts((-4., -4.))
-    assert list(messages[-1].data) == pytest.approx([-4 * (lever(q) + .032) for q in angles])
-    gripper._publish_efforts((-15., -15.))
-    assert list(messages[-1].data) == pytest.approx([-.75, -.75])
+    gripper._publish_efforts((-4.,))
+    assert list(messages[-1].data) == pytest.approx([-4 * (lever(angles[0]) + .032)])
+    gripper._publish_efforts((-15.,))
+    assert list(messages[-1].data) == pytest.approx([-.75])
+
+
+@pytest.mark.parametrize('first_pad', [0, 1])
+def test_lapa_single_drive_responds_to_either_pad_and_stops(monkeypatch, first_pad):
+    messages = []
+    node = SimpleNamespace(
+        create_publisher=lambda *args: SimpleNamespace(publish=messages.append),
+        create_subscription=lambda *args: None, create_timer=lambda *args: None)
+    monkeypatch.setattr('arm_gazebo.gripper.ActionServer', lambda *args, **kwargs: None)
+    gripper = Gripper(node, 4., object_name='cube', hinged=True)
+    gripper._now = lambda: 1.
+    q = hinge_angle(.020)
+    gripper._state(JointState(name=list(JOINTS), position=[q, q], velocity=[0., 0.]))
+    point = SimpleNamespace(positions=[q, q + .01])
+    goal = SimpleNamespace(trajectory=SimpleNamespace(joint_names=JOINTS, points=[point]))
+    assert gripper._accept_move(goal) == GoalResponse.REJECT
+    point.positions = [q, q]
+    assert gripper._accept_move(goal) == GoalResponse.ACCEPT
+
+    gripper.force = 4.
+    gripper.contact[first_pad] = (True, None)
+    for _ in range(12):
+        gripper._tick()
+    assert list(messages[-1].data) == pytest.approx([-SEEK_FORCE * lever(q)])
+    gripper.contact[1 - first_pad] = (True, 4.)
+    for _ in range(12):
+        gripper._tick()
+    torque = messages[-1].data[0]
+    assert torque == pytest.approx(-4. * (lever(q) + .032))
+    gripper.contact[first_pad] = (True, 6.)
+    gripper._tick()
+    assert torque < messages[-1].data[0] < 0.
+    gripper.stop()
+    assert list(messages[-1].data) == [0.]

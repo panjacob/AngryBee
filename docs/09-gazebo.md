@@ -304,11 +304,15 @@ from the flange applies only to the legacy concept gripper.
 
 ## Gripper
 
-The **Gripper** card controls two simulated finger pivots. The trajectory
-controller drives joints 1, 2, 3 and 5. Gazebo applies torque to each finger
-independently for contact feedback. The linkage converts angles to jaw opening
-and desired pad forces to pivot torques. The simulation keeps the original
-command range inside the mechanical stops. Use **Open**, **Close**
+On Lapa, the trajectory controller drives joints 1, 2, 3 and 5. The
+**Gripper** card controls one opening. Gazebo applies torque to
+`gripper_left_joint`. The right pivot mirrors it through a 1:1 `mimic`
+relationship on the opposite axis. Both linkages follow the same drive.
+This approximates the geared coupling with a small tracking lag. The panel
+still reads both hinge angles and each pad's contact separately. The legacy
+sliding gripper retains its two independent drives.
+
+Use **Open**, **Close**
 or **Set opening** to command a gap between 16 and 64 mm. The opening readout
 comes from joint feedback. STOP cancels both arm and gripper motion.
 

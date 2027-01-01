@@ -298,8 +298,10 @@ class WebViewer(Node):
         self._stop_pending = False
         self._gripper_client = None
         self._force_client = None
-        if self.require_scene_ready and all(name in self.joint_limits for name in GRIPPER_JOINTS):
-            bounds = [self.joint_limits.pop(name) for name in GRIPPER_JOINTS]
+        # Mimic joints report feedback but are absent from the actuated limits.
+        drives = GRIPPER_JOINTS[:1] if self.robot_name == 'lapa' else GRIPPER_JOINTS
+        if self.require_scene_ready and all(name in self.joint_limits for name in drives):
+            bounds = [self.joint_limits.pop(name) for name in drives]
             if self.robot_name == 'lapa':
                 # The force controller works within the same 16–64 mm window
                 # on both grippers, inside the Lapa linkage's mechanical travel.

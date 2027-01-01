@@ -46,13 +46,13 @@
       <xacro:sim_joint name="joint5"/>
       <xacro:if value="$(arg lapa)">
         <xacro:sim_joint name="gripper_left_joint" interface="effort"/>
-        <xacro:sim_joint name="gripper_right_joint" interface="effort"/>
         <xacro:macro name="follower" params="name">
           <joint name="${name}">
             <state_interface name="position"/>
             <state_interface name="velocity"/>
           </joint>
         </xacro:macro>
+        <xacro:follower name="gripper_right_joint"/>
         <xacro:follower name="lacznik_lewy_joint"/>
         <xacro:follower name="lacznik_prawy_joint"/>
         <xacro:follower name="gripper_left_jaw_joint"/>
