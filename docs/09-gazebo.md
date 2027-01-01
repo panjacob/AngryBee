@@ -18,7 +18,18 @@ source install/setup.bash
 ros2 launch arm_start arm.launch.py simulator:=gazebo
 ```
 
-Gazebo, RViz and the panel at http://localhost:8080 start together. The launch
+The web panel at http://localhost:8080 is available in all three modes.
+
+| Launch argument | Simulation | Windows |
+| --- | --- | --- |
+| `simulator:=rviz2` (default, also accepts `simple`) | Joint simulator | RViz2 |
+| `simulator:=gazebo` | Gazebo physics | Gazebo |
+| `simulator:=both` | Gazebo physics | Gazebo and RViz2 |
+
+For Gazebo physics with only the RViz2 window, use `simulator:=both gazebo_gui:=false`.
+The explicit `rviz` and `gazebo_gui` flags override the window defaults.
+
+With Gazebo enabled, the launch
 spawns the arm, activates the joint state broadcaster and trajectory controller,
 then installs the environment into MoveIt. The panel waits for confirmation of
 the collision scene before allowing planning or execution.
@@ -30,7 +41,7 @@ ros2 launch arm_start arm.launch.py simulator:=gazebo gazebo_gui:=false rviz:=fa
 ```
 
 `web_port:=8081` changes the panel port. `model:=arm.urdf.xacro` selects the primitive
-arm model. `use_hardware:=true` and `simulator:=gazebo` are rejected together.
+arm model. `use_hardware:=true` is incompatible with both Gazebo modes.
 Do not run another arm backend in the same ROS domain at the same time.
 
 If the panel cannot open port 8080, stop the previous launch or use a free port
@@ -286,6 +297,8 @@ Set `stand.size` to change the plate dimensions in metres. Scene files without
 `stand` use the original table-mounted layout.
 
 ## First task: approach the banana
+
+Use `simulator:=both` to see the trajectory preview in RViz2.
 
 1. Open the panel and wait for **Gazebo tabletop ready** and fresh joint/TCP state.
 2. Choose **tool0**, or an existing TCP offset appropriate to your tool.

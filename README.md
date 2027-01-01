@@ -68,7 +68,7 @@ Choose one launch command below. Stop it with Ctrl+C before trying another:
 # 1. Preview the mesh model with joint sliders
 ros2 launch arm_description display.launch.py
 
-# 2. Joint simulation, MoveIt planning and execution
+# 2. Joint simulation with RViz2 (default, simulator:=rviz2)
 ros2 launch arm_start arm.launch.py
 
 # Legacy Gazebo recordings and checkpoints with five positioning axes
@@ -79,6 +79,9 @@ ros2 launch arm_start arm.launch.py model:=arm.urdf.xacro
 
 # Gazebo physics: table + banana, with MoveIt and the same web panel
 ros2 launch arm_start arm.launch.py simulator:=gazebo
+
+# Gazebo physics with both Gazebo and RViz2 windows
+ros2 launch arm_start arm.launch.py simulator:=both
 
 # 3. Real hardware (flash NanoBee and push its config.yaml first, see docs/04-nanobee-setup.md)
 #    control it at http://localhost:8080 (a connected gamepad works too)
