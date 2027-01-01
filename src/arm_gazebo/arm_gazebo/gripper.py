@@ -91,7 +91,7 @@ class Gripper:
 
     def __init__(self, node, hold_force, *, object_name='banana', hinged=False):
         self.hinged = hinged
-        self._levers = (0., 0.)
+        self._drive_lever = 0.
         self.node = node
         self.positions = None
         self.velocities = (0., 0.)
@@ -139,9 +139,10 @@ class Gripper:
         self.positions = tuple(positions[name] for name in JOINTS)
         self.velocities = tuple(velocities[name] for name in JOINTS)
         if self.hinged:
-            self._levers = tuple(map(lever, self.positions))
+            levers = tuple(map(lever, self.positions))
+            self._drive_lever = levers[0]
             self.positions = tuple(map(half_gap, self.positions))
-            self.velocities = tuple(v * r for v, r in zip(self.velocities, self._levers))
+            self.velocities = tuple(v * r for v, r in zip(self.velocities, levers))
         self._stamp = self._now()
 
     def _accept(self, valid):
@@ -161,6 +162,7 @@ class Gripper:
         return self._accept(
             list(trajectory.joint_names) == list(JOINTS) and len(trajectory.points) == 1
             and len(trajectory.points[0].positions) == 2
+            and (not self.hinged or math.isclose(*trajectory.points[0].positions, abs_tol=1e-9))
             and all(math.isfinite(q) and (not self.hinged or math.radians(-28) <= q <= math.radians(20))
                     for q in trajectory.points[0].positions)
             and all(MIN_POSITION - 1e-10 <= value <= MAX_POSITION + 1e-10
@@ -264,12 +266,16 @@ class Gripper:
                 and self.force is not None and all(touching for touching, _ in self.contact))
 
     def _publish_efforts(self, efforts):
-        self.efforts = tuple(efforts)
-        commands = list(self.efforts)
         if self.hinged:
+            # Only the left hinge takes torque. Both pads share the requested
+            # force for load estimation when the contact sensor has no wrench.
+            self.efforts = (efforts[0],) * 2
             offset = CUBE_CONTACT_OFFSET if self._cube_loaded() else 0.
-            commands = [max(-HINGE_TORQUE_LIMIT, min(HINGE_TORQUE_LIMIT, force * (r + offset)))
-                        for force, r in zip(self.efforts, self._levers)]
+            torque = efforts[0] * (self._drive_lever + offset)
+            commands = [max(-HINGE_TORQUE_LIMIT, min(HINGE_TORQUE_LIMIT, torque))]
+        else:
+            self.efforts = tuple(efforts)
+            commands = list(self.efforts)
         self._publisher.publish(Float64MultiArray(data=commands))
 
     def _hold_on_contact(self, now, bilateral):
@@ -329,7 +335,14 @@ class Gripper:
                     if self._closing and any(contacts)
                     else f'Jaw motion blocked or timed out without two-pad {self.object_name} contact.')
         minimums = self._force_minimums if self.force is not None else (MIN_POSITION, MIN_POSITION)
-        forces = (self.force, self.force)
+        feedback = self.contact
+        if self.hinged:
+            # One drive for both pads. Use the higher measured load to limit
+            # its torque, but require both contacts above to establish a grip.
+            load = max((v for touching, v in self.contact
+                        if touching and v is not None and math.isfinite(v)), default=None)
+            feedback = [(any(contacts), load)]
+        forces = (self.force,) * len(feedback)
         gripping = False
         if self.force is not None:
             if bilateral:
@@ -344,13 +357,10 @@ class Gripper:
                 self._hold_force_limit = 0.
                 self._hold_center = None
                 forces = tuple(min(self.force, SEEK_FORCE) if touching else self.force
-                               for touching in contacts)
-        # A lateral shift moves one pad in and the other out without closing
-        # the gap. Regulate closing speed separately from the centring loop.
-        velocities = (sum(self.velocities) / 2,) * 2 if self._cube_loaded() else self.velocities
+                               for touching, _ in feedback)
         efforts = [jaw_effort(p, v, t, force, gripping or touching, measured, minimum, previous)
                    for p, v, t, (touching, measured), minimum, force, previous in zip(
-                       self.positions, velocities, self.targets, self.contact, minimums,
+                       self.positions, self.velocities, self.targets, feedback, minimums,
                        forces, self.efforts)]
         if self.force is None:
             filtered = [previous + POSITION_EFFORT_BLEND * (effort - previous)
@@ -361,10 +371,10 @@ class Gripper:
                            filtered, self.positions, self.velocities)]
             if self._closing and any(contacts):
                 efforts = [max(-(SINGLE_PAD_FORCE if touching else SEEK_FORCE), effort)
-                           for effort, touching in zip(efforts, contacts)]
+                           for effort, (touching, _) in zip(efforts, feedback)]
         elif gripping:
             efforts = [max(effort, -self._hold_force_limit) for effort in efforts]
-            if self.object_name == 'cube':
+            if not self.hinged and self.object_name == 'cube':
                 # Equal closing forces regulate the gap but let both jaws drift together.
                 # Reduce the push on the side that moved inwards to restore the centre.
                 center = (self.positions[0] - self.positions[1]) / 2

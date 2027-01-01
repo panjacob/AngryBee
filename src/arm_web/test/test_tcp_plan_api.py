@@ -734,8 +734,8 @@ def rubik(viewer):
     urdf = xacro.process_file(str(source), mappings={
         'gazebo': 'true', 'gazebo_flat_pads': 'true'}).toxml()
     viewer.robot_name, viewer.joint_limits = joint_limits_from_urdf(urdf)
-    for name in GRIPPER_JOINTS:
-        viewer.joint_limits.pop(name)
+    viewer.joint_limits.pop(GRIPPER_JOINTS[0])
+    assert GRIPPER_JOINTS[1] not in viewer.joint_limits
     viewer._point_kinematics = PointKinematics(urdf, viewer.joint_limits)
     viewer.simulation = viewer.require_scene_ready = viewer.scene_ready = viewer.jog_available = True
     viewer.max_jog_speed = 120.
